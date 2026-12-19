@@ -6,9 +6,10 @@
 
 - Cmd/Ctrl+Click, Cmd/Ctrl+B и F12 — definition.
 - Cmd/Ctrl+Alt+B и gutter `↓` — implementations классов и методов.
-- Иконки наследников появляются сразу по локальным объявлениям классов/методов и не зависят от задержки semantic tokens; точный `textDocument/implementation` выполняется IntelliJ LSP только при клике. Переход override→base пока недоступен: сервер возвращает `definition` самого override, `declaration` не поддерживает, а `typeDefinition` ведёт к типу результата.
+- Иконки наследников показываются только у объявлений, для которых IntelliJ LSP реально нашёл implementations: после attach и каждой синхронизации worker выполняет `textDocument/implementation` по локальным объявлениям классов/методов (Kotlin `class`/`interface`/`object`/`fun` и Java class/interface/методы), и gutter обновляется по результатам.
 - Shift+F12 — references.
-- Несколько результатов открываются в picker с фильтром и read-only preview; Enter открывает выбранный результат, Esc закрывает picker.
+- Несколько результатов открываются в picker с фильтром и read-only preview: блок соответствующего метода/класса (с аннотациями, по балансу фигурных скобок, максимум 300 строк) плюс по 10 строк контекста выше и ниже, с подсветкой синтаксиса CodeMirror, номерами строк файла и выделением target range; Enter открывает выбранный результат, Esc закрывает picker.
+- Gutter `↑` у классов/интерфейсов с супертипами — восходящий picker: имена предков из списка `: Super` (Kotlin) или `extends`/`implements` (Java) разрешаются через `textDocument/definition`. Для `override fun` (Kotlin) и `@Override` (Java) `↑` у метода ищет одноимённые объявления в разрешённых файлах предков (текстовый поиск объявления по имени, без учёта сигнатур типов). Прямой LSP-запрос override→base сервер не поддерживает: `definition` возвращает сам override, `declaration` не поддерживается, `typeDefinition` ведёт к типу результата.
 - Cmd+[ / Cmd+] на macOS, Ctrl+Alt+Left / Ctrl+Alt+Right на Windows/Linux — back/forward.
 - IDEA Dark-подобная цветовая схема редактора.
 - Синхронизация несохранённых изменений с LSP и сохранение через стандартную Orca document session.

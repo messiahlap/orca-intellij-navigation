@@ -1,8 +1,8 @@
 import { basicSetup } from 'codemirror'
-import { Compartment, EditorState, Prec, StateEffect, StateField, type Extension } from '@codemirror/state'
-import { Decoration, EditorView, ViewPlugin, type DecorationSet } from '@codemirror/view'
+import { Compartment, EditorState, Prec, StateEffect, StateField, type Extension, type Range as CMRange } from '@codemirror/state'
+import { Decoration, EditorView, ViewPlugin, lineNumbers, type DecorationSet } from '@codemirror/view'
 import { java } from '@codemirror/lang-java'
-import type { SemanticSpan } from '../src/types.ts'
+import type { Position, Preview, SemanticSpan } from '../src/types.ts'
 import { StreamLanguage } from '@codemirror/language'
 import { kotlin } from '@codemirror/legacy-modes/mode/clike'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
@@ -18,21 +18,76 @@ const semantic = StateField.define<DecorationSet>({
   provide: (field) => Prec.lowest(EditorView.decorations.from(field))
 })
 
+const setHierarchy = StateEffect.define<DecorationSet>()
 const hierarchyLines = StateField.define<DecorationSet>({
-  create: (state) => hierarchyLineDecorations(state),
-  update: (value, transaction) => transaction.docChanged ? hierarchyLineDecorations(transaction.state) : value,
+  create: () => Decoration.none,
+  update(value, transaction) {
+    for (const effect of transaction.effects) if (effect.is(setHierarchy)) return effect.value
+    return value.map(transaction.changes)
+  },
   provide: (field) => EditorView.decorations.from(field)
 })
 
-function hierarchyLineDecorations(state: EditorState): DecorationSet {
-  const lines = []
+function declarationOffsets(state: EditorState): number[] {
+  const offsets = []
   for (let lineNumber = 1; lineNumber <= state.doc.lines; lineNumber++) {
     const line = state.doc.line(lineNumber)
     const match = /(?:\b(class|interface|object)\s+([A-Za-z_$][\w$]*)|\bfun\s+(?:<[^>]+>\s+)?(?:[\w$.<>?]+\.)?([A-Za-z_$][\w$]*)\s*\()/.exec(line.text)
     const name = match?.[2] ?? match?.[3]
-    if (!match || !name) continue
-    const position = line.from + match.index + match[0].lastIndexOf(name)
-    lines.push(Decoration.line({ class: 'cm-hierarchy-line', attributes: { 'data-symbol-offset': String(position) } }).range(line.from))
+    if (match && name) {
+      offsets.push(line.from + match.index + match[0].lastIndexOf(name))
+      continue
+    }
+    const javaMethod = /^\s*(?:[\w$@<>,.[\]?]+\s+)+([A-Za-z_$][\w$]*)\s*\(/.exec(line.text)
+    if (javaMethod && !/^\s*(?:return|if|for|while|switch|catch|new|throw|else|do)\b/.test(line.text)) {
+      offsets.push(line.from + javaMethod.index + javaMethod[0].lastIndexOf(javaMethod[1]))
+    }
+  }
+  return offsets
+}
+
+function hierarchyLineDecorations(state: EditorState, offsets: number[]): DecorationSet {
+  const lines = [...offsets].sort((a, b) => a - b).map((position) =>
+    Decoration.line({ class: 'cm-hierarchy-line', attributes: { 'data-symbol-offset': String(position) } }).range(state.doc.lineAt(position).from))
+  return Decoration.set(lines)
+}
+
+const ancestorLines = StateField.define<DecorationSet>({
+  create: (state) => ancestorLineDecorations(state),
+  update: (value, transaction) => transaction.docChanged ? ancestorLineDecorations(transaction.state) : value,
+  provide: (field) => EditorView.decorations.from(field)
+})
+
+function ancestorLineDecorations(state: EditorState): DecorationSet {
+  const lines: CMRange<any>[] = []
+  const push = (state: EditorState, lineNumber: number, position: number): void => {
+    lines.push(Decoration.line({ class: 'cm-ancestor-line', attributes: { 'data-symbol-offset': String(position) } }).range(state.doc.line(lineNumber).from))
+  }
+  for (let lineNumber = 1; lineNumber <= state.doc.lines; lineNumber++) {
+    const line = state.doc.line(lineNumber)
+    const declaration = /\b(?:class|interface|object)\s+([A-Za-z_$][\w$]*)/.exec(line.text)
+    if (declaration) {
+      const rest = line.text.slice(declaration.index + declaration[0].length).replace(/\([^)]*\)/g, '')
+      if (/:\s*[A-Za-z_$]/.test(rest) || /\b(?:extends|implements)\s+[A-Za-z_$]/.test(rest)) {
+        push(state, lineNumber, line.from + declaration.index + declaration[0].lastIndexOf(declaration[1]))
+      }
+      continue
+    }
+    const override = /\boverride\s+(?:suspend\s+)?fun\s+(?:<[^>]+>\s+)?(?:[\w$.<>?]+\.)?([A-Za-z_$][\w$]*)\s*\(/.exec(line.text)
+    if (override) {
+      push(state, lineNumber, line.from + override.index + override[0].lastIndexOf(override[1]))
+      continue
+    }
+    if (!/^\s*@Override\b/.test(line.text)) continue
+    for (let next = lineNumber + 1; next <= Math.min(state.doc.lines, lineNumber + 3); next++) {
+      const text = state.doc.line(next).text
+      if (/^\s*@/.test(text)) continue
+      const match = /([A-Za-z_$][\w$]*)\s*\(/.exec(text)
+      if (match && !/^(?:if|for|while|switch|catch|new|return)$/.test(match[1])) {
+        push(state, lineNumber, state.doc.line(next).from + match.index + match[0].lastIndexOf(match[1]))
+      }
+      break
+    }
   }
   return Decoration.set(lines)
 }
@@ -79,7 +134,7 @@ export class CodeEditor {
   private probeTimer: ReturnType<typeof setTimeout> | undefined
   private probeCache = new Map<string, boolean>()
 
-  constructor(parent: HTMLElement, value: string, readOnly: boolean, extension: Extension, private onDefinitionClick: () => void, private probe: (offset: number) => Promise<boolean>, private onHierarchy: (position: number, kind: 'definition' | 'implementation') => void) {
+  constructor(parent: HTMLElement, value: string, readOnly: boolean, extension: Extension, private onDefinitionClick: () => void, private probe: (offset: number) => Promise<boolean>, private onHierarchy: (position: number, kind: 'implementation' | 'ancestors') => void) {
     this.view = new EditorView({
       parent,
       state: EditorState.create({
@@ -91,17 +146,25 @@ export class CodeEditor {
           syntaxHighlighting(ideaHighlight),
           this.readOnly.of(EditorState.readOnly.of(readOnly)),
           hierarchyLines,
+          ancestorLines,
           EditorView.domEventHandlers({
             mousedown: (event, view) => {
-              const line = (event.target as HTMLElement).closest('.cm-hierarchy-line')
+              const line = (event.target as HTMLElement).closest('.cm-hierarchy-line, .cm-ancestor-line')
               if (!line) return false
-              const bounds = line.getBoundingClientRect()
-              if (event.clientX - bounds.left > 24) return false
+              const x = event.clientX - line.getBoundingClientRect().left
               const position = Number(line.getAttribute('data-symbol-offset'))
               if (!Number.isInteger(position) || position < 0) return false
-              event.preventDefault()
-              onHierarchy(position, 'implementation')
-              return true
+              if (line.classList.contains('cm-ancestor-line') && x <= 16) {
+                event.preventDefault()
+                onHierarchy(position, 'ancestors')
+                return true
+              }
+              if (line.classList.contains('cm-hierarchy-line') && x > 16 && x <= 34) {
+                event.preventDefault()
+                onHierarchy(position, 'implementation')
+                return true
+              }
+              return false
             }
           }),
           links,
@@ -173,6 +236,10 @@ export class CodeEditor {
   }
   set readOnlyValue(value: boolean) { this.view.dispatch({ effects: this.readOnly.reconfigure(EditorState.readOnly.of(value)) }) }
   setLanguage(extension: Extension): void { this.view.dispatch({ effects: this.language.reconfigure(extension) }) }
+  declarationOffsets(): number[] { return declarationOffsets(this.view.state) }
+  setHierarchyOffsets(offsets: number[]): void {
+    this.view.dispatch({ effects: setHierarchy.of(hierarchyLineDecorations(this.view.state, offsets)) })
+  }
   setSemanticSpans(spans: SemanticSpan[]): void {
     const decorations = spans.filter((span) => span.from >= 0 && span.from + span.length <= this.view.state.doc.length).map((span) => {
       const constant = span.modifiers.some((modifier) => ['const', 'constant'].includes(modifier)) || (span.modifiers.includes('readonly') && span.modifiers.includes('static'))
@@ -207,11 +274,64 @@ const ideaTheme = EditorView.theme({
   '.cm-semantic-function': { color: '#56a8f5' },
   '.cm-semantic-property': { color: '#9876aa' },
   '.cm-semantic-constant': { color: '#9876aa', fontStyle: 'italic' },
-  '.cm-hierarchy-line': { position: 'relative', paddingLeft: '18px' },
-  '.cm-hierarchy-line::before': { content: '"↓"', position: 'absolute', left: '0', color: '#7a9e7e', cursor: 'pointer', fontWeight: 'bold' },
-  '.cm-hierarchy-line:hover::before': { color: '#a8d5a2' }
+  '.cm-hierarchy-line, .cm-ancestor-line': { position: 'relative', paddingLeft: '34px' },
+  '.cm-hierarchy-line::before': { content: '"↓"', position: 'absolute', left: '16px', color: '#7a9e7e', cursor: 'pointer', fontWeight: 'bold' },
+  '.cm-hierarchy-line:hover::before': { color: '#a8d5a2' },
+  '.cm-ancestor-line::after': { content: '"↑"', position: 'absolute', left: '0', color: '#56a8f5', cursor: 'pointer', fontWeight: 'bold' },
+  '.cm-ancestor-line:hover::after': { color: '#8ec6ff' },
+  '.cm-preview-target': { backgroundColor: '#214283', borderRadius: '2px' }
 }, { dark: true })
 
 export function languageFor(file: string): Extension {
   return file.endsWith('.java') ? java() : StreamLanguage.define(kotlin)
+}
+
+const setPreviewTarget = StateEffect.define<DecorationSet>()
+const previewTarget = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, transaction) {
+    for (const effect of transaction.effects) if (effect.is(setPreviewTarget)) return effect.value
+    return value.map(transaction.changes)
+  },
+  provide: (field) => EditorView.decorations.from(field)
+})
+
+export class SourcePreview {
+  private view: EditorView
+  private language = new Compartment()
+  private numbering = new Compartment()
+
+  constructor(parent: HTMLElement) {
+    this.view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: '',
+        extensions: [
+          this.numbering.of([]),
+          this.language.of([]),
+          ideaTheme,
+          syntaxHighlighting(ideaHighlight),
+          EditorState.readOnly.of(true),
+          EditorView.editable.of(false),
+          previewTarget
+        ]
+      })
+    })
+  }
+
+  show(preview: Preview): void {
+    const lines = preview.text.split('\n')
+    const toOffset = (point: Position): number =>
+      lines.slice(0, point.line).reduce((total, line) => total + line.length + 1, 0) + Math.min(point.character, lines[point.line]?.length ?? 0)
+    const from = toOffset(preview.range.start)
+    const to = toOffset(preview.range.end)
+    this.view.dispatch({
+      changes: { from: 0, to: this.view.state.doc.length, insert: preview.text },
+      effects: [
+        this.language.reconfigure(languageFor(preview.path)),
+        this.numbering.reconfigure(lineNumbers({ formatNumber: (lineNumber) => String(preview.firstLine + lineNumber) })),
+        setPreviewTarget.of(to > from ? Decoration.set([Decoration.mark({ class: 'cm-preview-target' }).range(from, to)]) : Decoration.none)
+      ]
+    })
+  }
 }

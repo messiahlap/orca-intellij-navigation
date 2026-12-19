@@ -1,5 +1,5 @@
 import { start } from './sync.ts'
-import { CodeEditor, languageFor } from './code-editor.ts'
+import { CodeEditor, SourcePreview, languageFor } from './code-editor.ts'
 import type { NavigationKind, Position, Preview, Range, SemanticSpan, Target } from '../src/types.ts'
 
 async function run(): Promise<void> {
@@ -17,7 +17,7 @@ document.body.innerHTML = `
     <span id="file"></span>
   </div>
   <div id="code" aria-label="Source code"></div>
-  <div id="status">Identifying file…</div>
+  <div id="status"><span id="status-text">Identifying file…</span><button id="setup" hidden>Set up IntelliJ LSP…</button><button id="license" hidden>Activate license…</button><button id="eula" hidden>Accept EULA…</button></div>
   <div id="confirm-rebuild" hidden>
     <div id="confirm-box" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
       <strong id="confirm-title">Rebuild all IntelliJ indexes?</strong>
@@ -25,10 +25,43 @@ document.body.innerHTML = `
       <div><button id="confirm-cancel">Cancel</button><button id="confirm-start">Rebuild indexes</button></div>
     </div>
   </div>
+  <div id="confirm-eula" hidden>
+    <div class="confirm-box" role="dialog" aria-modal="true" aria-labelledby="eula-title">
+      <strong id="eula-title">Accept the JetBrains EULA?</strong>
+      <p>IntelliJ LSP is proprietary JetBrains software. Read the EULA.txt shipped in your server distribution (next to bin/intellij-server) before accepting. The plugin records your acceptance in its settings and never accepts on your behalf without this click.</p>
+      <div><button id="eula-cancel">Cancel</button><button id="eula-accept">I have read and accept the EULA</button></div>
+    </div>
+  </div>
+  <div id="setup-dialog" hidden>
+    <div class="confirm-box setup-box" role="dialog" aria-modal="true" aria-labelledby="setup-title">
+      <strong id="setup-title">Set up IntelliJ LSP</strong>
+      <p>Navigation needs the JetBrains IntelliJ LSP server (proprietary JetBrains software, about 430 MB download, subject to the EULA.txt in its distribution).</p>
+      <div class="setup-actions"><button id="setup-download">Download and install</button></div>
+      <p>Or use an existing installation — absolute path to <code>bin/intellij-server</code>:</p>
+      <input id="setup-path" aria-label="IntelliJ LSP executable path" placeholder="/path/to/server/bin/intellij-server">
+      <div class="setup-actions"><button id="setup-cancel">Cancel</button><button id="setup-use">Use this server</button></div>
+      <p id="setup-progress"></p>
+    </div>
+  </div>
+  <div id="license-dialog" hidden>
+    <div class="confirm-box setup-box" role="dialog" aria-modal="true" aria-labelledby="license-title">
+      <strong id="license-title">Activate IntelliJ LSP license</strong>
+      <p>IntelliJ LSP needs an active JetBrains license (IntelliJ IDEA Ultimate or All Products Pack) or an anonymous trial.</p>
+      <div class="setup-actions"><button id="license-login">Sign in with JetBrains Account</button><button id="license-trial">Start anonymous trial</button></div>
+      <div id="license-signin" hidden>
+        <p>Open this sign-in page and paste the code it shows below:</p>
+        <p><a id="license-url" target="_blank" rel="noreferrer"></a></p>
+        <input id="license-code-input" aria-label="JetBrains sign-in code" placeholder="Sign-in code">
+        <div class="setup-actions"><button id="license-confirm">Confirm sign-in</button></div>
+      </div>
+      <div class="setup-actions"><button id="license-cancel">Cancel</button></div>
+      <p id="license-progress"></p>
+    </div>
+  </div>
   <div id="picker" hidden>
     <div id="picker-box">
       <input id="filter" aria-label="Filter navigation candidates" placeholder="Filter candidates">
-      <div id="candidate-layout"><div id="candidates"></div><pre id="preview"></pre></div>
+      <div id="candidate-layout"><div id="candidates"></div><div id="preview-pane"><pre id="preview"></pre><div id="preview-code" hidden></div></div></div>
       <div id="picker-help">↑↓ select · Enter open · Esc close · read-only preview</div>
     </div>
   </div>`
@@ -45,14 +78,25 @@ style.textContent = `
   .separator { width: 1px; height: 20px; background: #555; margin: 0 3px; }
   #file { margin-left: auto; color: #aaa; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #code { min-height: 0; width: 100%; height: 100%; overflow: hidden; background: #2b2b2b; }
-  #status { padding: 5px 10px; border-top: 1px solid #444; background: #3c3f41; color: #bbb; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #status { display: flex; align-items: center; gap: 10px; padding: 5px 10px; border-top: 1px solid #444; background: #3c3f41; color: #bbb; font-size: 11px; white-space: nowrap; overflow: hidden; }
+  #status-text { overflow: hidden; text-overflow: ellipsis; }
   #status.error { color: #ff8070; }
-  #picker, #confirm-rebuild { position: fixed; inset: 0; z-index: 5; background: #0008; display: grid; place-items: center; padding: 30px; }
-  #confirm-rebuild[hidden] { display: none; }
-  #confirm-box { width: min(460px, 90vw); padding: 22px; border: 1px solid #666; border-radius: 7px; background: #2b2b2b; box-shadow: 0 12px 50px #0009; }
-  #confirm-box p { color: #bbb; line-height: 1.5; }
-  #confirm-box div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
-  #confirm-start { background: #214283; border-color: #3560a0; color: white; }
+  #eula, #setup, #license { margin-left: auto; padding: 1px 8px; font-size: 11px; background: #214283; border-color: #3560a0; color: white; flex-shrink: 0; }
+  #eula, #license { margin-left: 0; }
+  #picker, #confirm-rebuild, #confirm-eula, #setup-dialog, #license-dialog { position: fixed; inset: 0; z-index: 5; background: #0008; display: grid; place-items: center; padding: 30px; }
+  #confirm-rebuild[hidden], #confirm-eula[hidden], #setup-dialog[hidden], #license-dialog[hidden] { display: none; }
+  #confirm-box, .confirm-box { width: min(460px, 90vw); padding: 22px; border: 1px solid #666; border-radius: 7px; background: #2b2b2b; box-shadow: 0 12px 50px #0009; }
+  #confirm-box p, .confirm-box p { color: #bbb; line-height: 1.5; }
+  #confirm-box div, .confirm-box div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+  #confirm-start, #eula-accept, #setup-download, #setup-use, #license-login, #license-confirm { background: #214283; border-color: #3560a0; color: white; }
+  #license-code-input { width: 100%; padding: 6px 9px; border: 1px solid #555; border-radius: 4px; outline: none; background: #3c3f41; color: #ddd; font: 12px var(--orca-font-mono); }
+  #license-url { color: #7aa5e8; font: 11px var(--orca-font-mono); word-break: break-all; }
+  #license-progress { min-height: 18px; color: #a9b7c6; font-size: 12px; white-space: pre-wrap; }
+  #license-signin[hidden] { display: none; }
+  .setup-box { width: min(540px, 92vw); }
+  .setup-box code { font-family: var(--orca-font-mono); }
+  #setup-path { width: 100%; padding: 6px 9px; border: 1px solid #555; border-radius: 4px; outline: none; background: #3c3f41; color: #ddd; font: 12px var(--orca-font-mono); }
+  #setup-progress { min-height: 18px; color: #a9b7c6; font-size: 12px; white-space: pre-wrap; }
   #picker[hidden] { display: none; }
   #picker-box { width: min(1100px, 95vw); height: min(680px, 85vh); display: grid; grid-template-rows: 42px 1fr 28px; background: #2b2b2b; border: 1px solid #666; border-radius: 7px; overflow: hidden; box-shadow: 0 12px 50px #0009; }
   #filter { margin: 7px; padding: 5px 9px; border: 1px solid #555; border-radius: 4px; outline: none; background: #3c3f41; color: #ddd; }
@@ -61,10 +105,15 @@ style.textContent = `
   .candidate { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; padding: 8px 12px; font: 12px var(--orca-font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .candidate.selected { background: #214283; color: white; }
   #preview { margin: 0; padding: 12px; overflow: auto; color: #a9b7c6; background: #252525; font: 12px/1.5 var(--orca-font-mono); white-space: pre-wrap; }
+  #preview[hidden] { display: none; }
+  #preview-pane { min-height: 0; display: grid; }
+  #preview-pane > * { grid-area: 1 / 1; min-height: 0; }
+  #preview-code { overflow: auto; background: #252525; }
+  #preview-code[hidden] { display: none; }
   #picker-help { padding: 6px 10px; color: #999; background: #3c3f41; font-size: 11px; }
   #picker-box.path-mode { width: min(760px, 92vw); height: auto; max-height: 420px; grid-template-rows: 1fr 28px; }
   .path-mode #candidate-layout { display: flex; flex-direction: column; border-top: 0; }
-  .path-mode #preview { order: -1; }
+  .path-mode #preview-pane { order: -1; }
   .path-mode #candidates { max-height: 320px; border-right: 0; }
   .path-mode #preview { display: block; padding: 14px 16px 8px; background: #2b2b2b; color: #ddd; font: 600 13px var(--orca-font-sans); white-space: normal; }
   .path-mode .candidate { padding: 12px 16px; border-top: 1px solid #414141; color: #a9b7c6; }
@@ -84,13 +133,28 @@ let labels: string[] = []
 let selected = 0
 let syncTimer: ReturnType<typeof setTimeout> | undefined
 let pathChoice: ((path: string | null) => void) | undefined
+const previewView = new SourcePreview($('preview-code'))
+
+function showPreviewText(message: string): void {
+  $('preview-code').hidden = true
+  $('preview').hidden = false
+  $('preview').textContent = message
+}
+function showPreviewCode(preview: Preview): void {
+  $('preview').hidden = true
+  $('preview-code').hidden = false
+  previewView.show(preview)
+}
 
 function status(message: string, error = false): void {
-  $('status').textContent = message
+  $('status-text').textContent = message
   $('status').classList.toggle('error', error)
+  $('eula').hidden = !(error && message.includes('EULA.txt'))
+  $('setup').hidden = !(error && message.includes('absolute IntelliJ LSP executable path'))
+  $('license').hidden = !(error && message.includes('JetBrains license'))
 }
-function request<T>(name: string, input: unknown = {}): Promise<T> {
-  return orca.plugin.request(name, input as never, { timeoutMs: 120_000 }) as Promise<T>
+function request<T>(name: string, input: unknown = {}, timeoutMs = 120_000): Promise<T> {
+  return orca.plugin.request(name, input as never, { timeoutMs }) as Promise<T>
 }
 function offsetPosition(offset: number): Position {
   const before = code.value.slice(0, offset).split('\n')
@@ -129,11 +193,22 @@ async function attach(path?: string): Promise<void> {
     code.setLanguage(languageFor(result.path))
     connected = true
     void refreshSemantic()
+    void refreshHierarchy()
     updateButtons()
     if (result.selection) reveal({ range: result.selection, scrollTop: result.scrollTop })
   } catch (error) {
     status(String(error instanceof Error ? error.message : error), true)
   }
+}
+async function refreshHierarchy(): Promise<void> {
+  if (!connected) return
+  const text = code.value
+  const offsets = code.declarationOffsets()
+  if (!offsets.length) { code.setHierarchyOffsets([]); return }
+  try {
+    const result = await request<{ positions: Position[] }>('hierarchy', { text, positions: offsets.map(offsetPosition) })
+    if (text === code.value) code.setHierarchyOffsets(result.positions.map(offset))
+  } catch { /* keep the previous icons until the next probe */ }
 }
 async function refreshSemantic(): Promise<void> {
   if (!connected) return
@@ -160,11 +235,28 @@ async function navigate(kind: NavigationKind): Promise<void> {
   } catch (error) { status(String(error instanceof Error ? error.message : error), true) }
   finally { busy = false; updateButtons() }
 }
+async function ancestors(position: number): Promise<void> {
+  if (!connected || busy) return
+  busy = true
+  updateButtons()
+  currentRange = range()
+  status('Resolving supertypes…')
+  try {
+    const result = await request<any>('ancestors', { text: doc.value, position: offsetPosition(position), range: currentRange, scrollTop: code.scrollTop })
+    if (result.opened) return status('Opened supertype')
+    allTargets = result.targets
+    labels = result.labels
+    if (!allTargets.length) return status('No supertypes resolved')
+    openPicker()
+    status(`${allTargets.length} supertype result${allTargets.length === 1 ? '' : 's'}`)
+  } catch (error) { status(String(error instanceof Error ? error.message : error), true) }
+  finally { busy = false; updateButtons() }
+}
 function choosePath(paths: string[]): Promise<string | null> {
   $('picker').hidden = false
   $('picker-box').classList.add('path-mode')
   $('filter').hidden = true
-  $('preview').textContent = 'Several files have identical content. Choose a file for IntelliJ LSP:'
+  showPreviewText('Several files have identical content. Choose a file for IntelliJ LSP:')
   $('picker-help').textContent = 'Click a file to connect · Esc cancel'
   $('candidates').replaceChildren(...paths.map((path) => {
     const button = document.createElement('button')
@@ -204,12 +296,11 @@ function renderCandidates(): void {
     return button
   }))
   const target = targets[selected]
-  if (!target) { $('preview').textContent = 'No matches'; return }
+  if (!target) { showPreviewText('No matches'); return }
   void request<Preview>('preview', { target }).then((preview) => {
     if (targets[selected] !== target) return
-    const lines = preview.text.split('\n')
-    $('preview').textContent = lines.map((line, index) => `${String(preview.firstLine + index + 1).padStart(5)}  ${line}`).join('\n')
-  }).catch((error) => { $('preview').textContent = String(error) })
+    showPreviewCode(preview)
+  }).catch((error) => { showPreviewText(String(error)) })
   document.querySelector('.candidate.selected')?.scrollIntoView({ block: 'nearest' })
 }
 async function openSelected(): Promise<void> {
@@ -231,20 +322,33 @@ code = new CodeEditor(
   (offset) => request<{ ok: boolean }>('probe', { text: doc.value, position: offsetPosition(offset) }).then((result) => result.ok),
   (offset, kind) => {
     code.setSelectionRange(offset, offset)
-    void navigate(kind)
+    if (kind === 'ancestors') void ancestors(offset)
+    else void navigate(kind)
   }
 )
 code.onChange(() => {
   doc.change(code.value)
   if (syncTimer) clearTimeout(syncTimer)
   if (connected) syncTimer = setTimeout(() => {
-    void request('sync', { text: doc.value }).then(() => refreshSemantic()).catch((error) => status(String(error), true))
+    void request('sync', { text: doc.value }).then(() => { void refreshSemantic(); void refreshHierarchy() }).catch((error) => status(String(error), true))
   }, 500)
 })
 doc.onReplace((value) => { code.value = value })
 document.addEventListener('keydown', (event) => {
   if (!$('confirm-rebuild').hidden) {
     if (event.key === 'Escape') { event.preventDefault(); $('confirm-rebuild').hidden = true }
+    return
+  }
+  if (!$('confirm-eula').hidden) {
+    if (event.key === 'Escape') { event.preventDefault(); $('confirm-eula').hidden = true }
+    return
+  }
+  if (!$('setup-dialog').hidden) {
+    if (event.key === 'Escape') { event.preventDefault(); $('setup-dialog').hidden = true }
+    return
+  }
+  if (!$('license-dialog').hidden) {
+    if (event.key === 'Escape') { event.preventDefault(); $('license-dialog').hidden = true; void request('license-cancel').catch(() => {}) }
     return
   }
   if (!$('picker').hidden) {
@@ -277,9 +381,90 @@ $<HTMLButtonElement>('confirm-start').onclick = () => {
   status('Preparing to rebuild project indexes…')
   void request<{ message: string }>('reindex').then((result) => status(result.message)).catch((error) => status(String(error), true))
 }
+$<HTMLButtonElement>('eula').onclick = () => {
+  $('confirm-eula').hidden = false
+  $<HTMLButtonElement>('eula-accept').focus()
+}
+$<HTMLButtonElement>('eula-cancel').onclick = () => { $('confirm-eula').hidden = true }
+$<HTMLButtonElement>('eula-accept').onclick = () => {
+  $('confirm-eula').hidden = true
+  $('eula').hidden = true
+  status('EULA accepted. Starting IntelliJ LSP…')
+  void request('accept-eula').catch((error) => status(String(error instanceof Error ? error.message : error), true))
+}
+$<HTMLButtonElement>('setup').onclick = () => {
+  $('setup-dialog').hidden = false
+  $('setup-progress').textContent = ''
+  $<HTMLButtonElement>('setup-download').focus()
+}
+$<HTMLButtonElement>('setup-cancel').onclick = () => { $('setup-dialog').hidden = true }
+$<HTMLButtonElement>('setup-download').onclick = () => {
+  $<HTMLButtonElement>('setup-download').disabled = true
+  $('setup-progress').textContent = 'Starting download…'
+  void request('install-server', {}, 600_000).then(() => {
+    $('setup-dialog').hidden = true
+    status('IntelliJ LSP installed and connected')
+  }).catch((error) => {
+    $('setup-progress').textContent = String(error instanceof Error ? error.message : error)
+  }).finally(() => { $<HTMLButtonElement>('setup-download').disabled = false })
+}
+$<HTMLButtonElement>('setup-use').onclick = () => {
+  const serverPath = $<HTMLInputElement>('setup-path').value.trim()
+  void request('set-server-path', { serverPath }).then(() => {
+    $('setup-dialog').hidden = true
+    status('IntelliJ LSP connected')
+  }).catch((error) => { $('setup-progress').textContent = String(error instanceof Error ? error.message : error) })
+}
+orca.plugin.on('setup-progress', (value) => { $('setup-progress').textContent = (value as { message: string }).message })
+$<HTMLButtonElement>('license').onclick = () => {
+  $('license-dialog').hidden = false
+  $('license-signin').hidden = true
+  $('license-progress').textContent = ''
+  $<HTMLInputElement>('license-code-input').value = ''
+  $<HTMLButtonElement>('license-login').focus()
+}
+$<HTMLButtonElement>('license-login').onclick = () => {
+  $<HTMLButtonElement>('license-login').disabled = true
+  $('license-progress').textContent = 'Starting JetBrains sign-in…'
+  void request<{ url: string }>('license-login').then((result) => {
+    const link = $<HTMLAnchorElement>('license-url')
+    link.href = result.url
+    link.textContent = result.url
+    $('license-signin').hidden = false
+    $('license-progress').textContent = ''
+    $<HTMLInputElement>('license-code-input').focus()
+  }).catch((error) => {
+    $('license-progress').textContent = String(error instanceof Error ? error.message : error)
+  }).finally(() => { $<HTMLButtonElement>('license-login').disabled = false })
+}
+$<HTMLButtonElement>('license-confirm').onclick = () => {
+  const code = $<HTMLInputElement>('license-code-input').value.trim()
+  $<HTMLButtonElement>('license-confirm').disabled = true
+  $('license-progress').textContent = 'Confirming sign-in…'
+  void request('license-code', { code }).then(() => {
+    $('license-dialog').hidden = true
+    status('JetBrains license activated; IntelliJ LSP connected')
+  }).catch((error) => {
+    $('license-progress').textContent = String(error instanceof Error ? error.message : error)
+  }).finally(() => { $<HTMLButtonElement>('license-confirm').disabled = false })
+}
+$<HTMLButtonElement>('license-trial').onclick = () => {
+  $<HTMLButtonElement>('license-trial').disabled = true
+  $('license-progress').textContent = 'Starting anonymous trial…'
+  void request('license-trial').then(() => {
+    $('license-dialog').hidden = true
+    status('Trial started; IntelliJ LSP connected')
+  }).catch((error) => {
+    $('license-progress').textContent = String(error instanceof Error ? error.message : error)
+  }).finally(() => { $<HTMLButtonElement>('license-trial').disabled = false })
+}
+$<HTMLButtonElement>('license-cancel').onclick = () => {
+  $('license-dialog').hidden = true
+  void request('license-cancel').catch(() => {})
+}
 $('filter').addEventListener('input', () => { selected = 0; renderCandidates() })
 orca.plugin.on('history', (state) => updateButtons(state as { back: boolean; forward: boolean }))
-orca.plugin.on('status', (value) => { const state = value as { message: string; ready: boolean }; connected = state.ready; status(state.message, !state.ready); updateButtons() })
+orca.plugin.on('status', (value) => { const state = value as { message: string; ready: boolean }; connected = state.ready; status(state.message, !state.ready); updateButtons(); if (state.ready) { void refreshSemantic(); void refreshHierarchy() } })
 orca.plugin.on('reveal', (target) => reveal(target as { range: Range; scrollTop?: number }))
 await attach()
 }
