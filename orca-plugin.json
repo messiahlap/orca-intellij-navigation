@@ -1,0 +1,54 @@
+{
+  "manifestVersion": 2,
+  "id": "intellij-navigation",
+  "name": "Orca IntelliJ Navigation",
+  "version": "0.1.0",
+  "description": "IDEA-style definition, implementation and reference navigation for Kotlin and Java through IntelliJ LSP.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [
+    { "kind": "settings:own" },
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" }
+  ],
+  "contributes": {
+    "customEditors": [
+      {
+        "id": "intellij-navigation",
+        "title": "Orca IntelliJ Navigation",
+        "extensions": [".kt", ".kts", ".java"],
+        "entry": "editor/index.html",
+        "priority": "default",
+        "frame": "isolated"
+      }
+    ],
+    "settings": [
+      {
+        "key": "serverPath",
+        "title": "IntelliJ LSP executable",
+        "description": "Absolute path to bin/intellij-server. lsp-router and EULA.txt must be in the same server distribution.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "acceptJetBrainsEula",
+        "title": "Accept the JetBrains EULA",
+        "description": "Confirm that you have read and accepted the EULA.txt shipped with IntelliJ LSP.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "projectJavaHome",
+        "title": "Fallback project JDK directory",
+        "description": "Optional fallback JDK. Project .idea, Gradle and Maven JDK settings take precedence; the server itself uses its bundled JetBrains Runtime.",
+        "type": "string",
+        "default": ""
+      }
+    ]
+  },
+  "license": "MIT"
+}
