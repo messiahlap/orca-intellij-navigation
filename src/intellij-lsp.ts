@@ -13,9 +13,13 @@ export type LspOptions = { root: string; serverPath: string; acceptEula: boolean
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
 type Runtime = { directory: string; portFile: string; pidFile: string; lockFile: string; logFile: string }
 
+export function cacheBase(): string {
+  return process.platform === 'darwin' ? path.join(homedir(), 'Library', 'Caches', 'OrcaIntelliJNavigation') : path.join(process.env.XDG_CACHE_HOME || path.join(homedir(), '.cache'), 'orca-intellij-navigation')
+}
+
 export function runtimeFor(root: string): Runtime {
   const id = createHash('sha256').update(root).digest('hex').slice(0, 24)
-  const base = process.platform === 'darwin' ? path.join(homedir(), 'Library', 'Caches', 'OrcaIntelliJNavigation') : path.join(process.env.XDG_CACHE_HOME || path.join(homedir(), '.cache'), 'orca-intellij-navigation')
+  const base = cacheBase()
   const directory = path.join(base, 'servers', id)
   return { directory, portFile: path.join(directory, 'port'), pidFile: path.join(directory, 'pid'), lockFile: path.join(directory, 'start.lock'), logFile: path.join(directory, 'server.log') }
 }

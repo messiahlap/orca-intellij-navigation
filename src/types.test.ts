@@ -16,7 +16,9 @@ test('normalizes Location and LocationLink results and removes duplicates', () =
 test('candidate preview is read-only source text with adjusted coordinates', () => {
   const range = { start: { line: 20, character: 4 }, end: { line: 20, character: 10 } }
   const preview = sourcePreview(Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n'), range, 'Service.kt')
-  assert.equal(preview.firstLine, 8)
-  assert.equal(preview.range.start.line, 12)
+  assert.equal(preview.firstLine, 10)
+  assert.equal(preview.range.start.line, 10)
+  assert.equal(preview.text.split('\n')[0], 'line 10')
+  assert.equal(preview.text.split('\n')[10], 'line 20')
   assert.equal(preview.path, 'Service.kt')
 })

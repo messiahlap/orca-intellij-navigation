@@ -1,10 +1,12 @@
 import type { OrcaWorkerApi, PanelRequestContext } from 'orca/worker'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { readFile, realpath, rename } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { sourcePreview } from './candidates.ts'
+import { methodDeclarations, sourcePreview, supertypePositions } from './candidates.ts'
 import { NavigationHistory } from './history.ts'
 import { IntelliJLsp, runtimeFor } from './intellij-lsp.ts'
+import { installServer, serverExecutable } from './install.ts'
 import { findDocument, inside, localPath, projectRoot, type Workspace } from './project.ts'
 import { errorMessage, type AttachResult, type LocationSnapshot, type NavigationKind, type Position, type Range, type Target } from './types.ts'
 
@@ -14,6 +16,7 @@ const histories = new Map<string, NavigationHistory>()
 const sessions = new Map<string, Session>()
 const pending = new Map<string, LocationSnapshot>()
 let orcaApi: OrcaWorkerApi | undefined
+let licenseLogin: { child: ChildProcess; url: string; exited: Promise<void> } | undefined
 
 function object(input: unknown): Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid request')
@@ -77,6 +80,24 @@ async function openTarget(orca: OrcaWorkerApi, session: Session, target: Locatio
   await orca.host.call('editor.open', { workspaceId: session.workspace.id, path: path.relative(session.workspace.root, file).split(path.sep).join('/') })
   for (const [panel, other] of sessions) if (other.uri === target.uri) orca.panels.post('reveal', target, { panel })
 }
+function identifierAt(text: string, position: Position): string {
+  const line = text.split('\n')[position.line] ?? ''
+  let from = position.character
+  let to = position.character
+  while (from > 0 && /[\w$]/.test(line[from - 1])) from--
+  while (to < line.length && /[\w$]/.test(line[to])) to++
+  return line.slice(from, to)
+}
+
+function containingClass(text: string, position: Position): Position | undefined {
+  const lines = text.split('\n')
+  for (let line = position.line - 1; line >= 0; line--) {
+    const match = /\b(?:class|interface|object)\s+[A-Za-z_$][\w$]*/.exec(lines[line])
+    if (match) return { line, character: match.index + match[0].length - 1 }
+  }
+  return undefined
+}
+
 function targetLabel(session: Session, target: Target): string {
   try { return `${path.relative(session.workspace.root, localPath(target.uri))}:${target.range.start.line + 1}` } catch { return target.uri }
 }
@@ -131,6 +152,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { ok: targets.length > 0 }
   })
 
+  handle('hierarchy', async (input, caller) => {
+    const data = object(input)
+    const session = sessionFor(caller)
+    session.text = textOf(input)
+    const positions = Array.isArray(data.positions) ? data.positions.slice(0, 300).map(positionOf) : []
+    const server = await serverFor(orca, session)
+    await server.sync(session.uri, session.text)
+    const inheritors: Position[] = []
+    for (const position of positions) {
+      const targets = await server.navigate(session.uri, session.text, position, 'implementation').catch(() => [])
+      if (targets.length) inheritors.push(position)
+    }
+    return { positions: inheritors }
+  })
+
   handle('navigate', async (input, caller) => {
     const data = object(input)
     const session = sessionFor(caller)
@@ -146,6 +182,50 @@ export default function activate(orca: OrcaWorkerApi): void {
       historyState(orca, session.workspace.root)
     }
     if (kind === 'definition' && targets.length === 1) {
+      await openTarget(orca, session, targets[0])
+      return { targets: [], opened: true }
+    }
+    return { targets, labels: targets.map((target) => targetLabel(session, target)), opened: false }
+  })
+
+  handle('ancestors', async (input, caller) => {
+    const data = object(input)
+    const session = sessionFor(caller)
+    session.text = textOf(input)
+    const position = positionOf(data.position)
+    const server = await serverFor(orca, session)
+    await server.sync(session.uri, session.text)
+    const targets: Target[] = []
+    const seen = new Set<string>()
+    const add = (found: Target[]): void => {
+      for (const target of found) {
+        const key = `${target.uri}:${target.range.start.line}:${target.range.start.character}`
+        if (!seen.has(key)) { seen.add(key); targets.push(target) }
+      }
+    }
+    const supertypes = supertypePositions(session.text, position)
+    if (supertypes.length) {
+      for (const point of supertypes) add(await server.navigate(session.uri, session.text, point, 'definition').catch(() => [] as Target[]))
+    } else {
+      const name = identifierAt(session.text, position)
+      const base = containingClass(session.text, position)
+      const bases = name && base ? supertypePositions(session.text, base) : []
+      for (const point of bases) {
+        const definitions = await server.navigate(session.uri, session.text, point, 'definition').catch(() => [] as Target[])
+        for (const definition of definitions) {
+          const open = [...sessions.values()].find((other) => other.uri === definition.uri)
+          const text = open?.text ?? await readFile(localPath(definition.uri), 'utf8').catch(() => '')
+          if (!text) continue
+          add(methodDeclarations(text, name).map((range) => ({ uri: definition.uri, range })))
+        }
+      }
+    }
+    if (targets.length) {
+      if (!histories.has(session.workspace.root)) histories.set(session.workspace.root, new NavigationHistory())
+      histories.get(session.workspace.root)!.record(origin(session, data.range as Range, typeof data.scrollTop === 'number' ? data.scrollTop : undefined))
+      historyState(orca, session.workspace.root)
+    }
+    if (targets.length === 1) {
       await openTarget(orca, session, targets[0])
       return { targets: [], opened: true }
     }
@@ -186,6 +266,97 @@ export default function activate(orca: OrcaWorkerApi): void {
     await orca.settings.set('acceptJetBrainsEula', true)
     await orca.settings.set('projectJavaHome', data.projectJavaHome)
     return { ok: true }
+  })
+
+  const reconnectSession = async (caller: PanelRequestContext): Promise<{ ok: true }> => {
+    const session = sessionFor(caller)
+    await servers.get(session.serverRoot)?.dispose()
+    servers.delete(session.serverRoot)
+    const server = await serverFor(orca, session)
+    await server.sync(session.uri, session.text)
+    orca.panels.post('status', { message: 'IntelliJ LSP connected', ready: true }, { panel: caller.panel.id })
+    return { ok: true }
+  }
+
+  handle('accept-eula', async (_input, caller) => {
+    sessionFor(caller)
+    await orca.settings.set('acceptJetBrainsEula', true)
+    return reconnectSession(caller)
+  })
+
+  handle('set-server-path', async (input, caller) => {
+    sessionFor(caller)
+    const executable = await serverExecutable(String(object(input).serverPath ?? ''))
+    await orca.settings.set('serverPath', executable)
+    return reconnectSession(caller)
+  })
+
+  handle('install-server', async (_input, caller) => {
+    sessionFor(caller)
+    const executable = await installServer((message) => {
+      orca.log(message)
+      orca.panels.post('setup-progress', { message }, { panel: caller.panel.id })
+    })
+    await orca.settings.set('serverPath', executable)
+    return reconnectSession(caller)
+  })
+
+  handle('license-login', async (_input, caller) => {
+    sessionFor(caller)
+    if (licenseLogin) return { url: licenseLogin.url }
+    const settings = await orca.settings.get() as Record<string, unknown>
+    const serverPath = await serverExecutable(String(settings.serverPath ?? ''))
+    const child = spawn(serverPath, ['license', 'login', '--code', '--timeout=10m'], { stdio: ['pipe', 'pipe', 'pipe'] })
+    let output = ''
+    child.stderr.on('data', (chunk: Buffer) => { output += chunk.toString('utf8') })
+    const url = await new Promise<string>((resolve, reject) => {
+      child.stdout.on('data', (chunk: Buffer) => {
+        output += chunk.toString('utf8')
+        const match = /https:\/\/\S+/.exec(output)
+        if (match) resolve(match[0])
+      })
+      child.once('error', reject)
+      child.once('exit', (code) => reject(new Error(`license login exited (${code ?? 'signal'}): ${output.slice(-500)}`)))
+    })
+    const exited = new Promise<void>((resolve, reject) => {
+      child.once('exit', (code) => code === 0 ? resolve() : reject(new Error(`Sign-in failed (${code ?? 'signal'}): ${output.slice(-500)}`)))
+    })
+    exited.catch(() => {}).finally(() => { licenseLogin = undefined })
+    licenseLogin = { child, url, exited }
+    return { url }
+  })
+
+  handle('license-code', async (input, caller) => {
+    sessionFor(caller)
+    const code = String(object(input).code ?? '').trim()
+    if (!code) throw new Error('Paste the sign-in code from the JetBrains page')
+    const login = licenseLogin
+    if (!login) throw new Error('No sign-in is in progress; start it again')
+    login.child.stdin!.write(`${code}\n`)
+    login.child.stdin!.end()
+    await login.exited
+    licenseLogin = undefined
+    return reconnectSession(caller)
+  })
+
+  handle('license-cancel', async () => {
+    licenseLogin?.child.kill()
+    licenseLogin = undefined
+    return { ok: true }
+  })
+
+  handle('license-trial', async (_input, caller) => {
+    sessionFor(caller)
+    const settings = await orca.settings.get() as Record<string, unknown>
+    const serverPath = await serverExecutable(String(settings.serverPath ?? ''))
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(serverPath, ['license', 'trial'], { stdio: ['ignore', 'ignore', 'pipe'] })
+      let stderr = ''
+      child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8') })
+      child.once('error', reject)
+      child.once('exit', (code) => code === 0 ? resolve() : reject(new Error(`Trial activation failed (${code ?? 'signal'}): ${stderr.slice(-500)}`)))
+    })
+    return reconnectSession(caller)
   })
 
   handle('reindex', async (_input, caller) => {
