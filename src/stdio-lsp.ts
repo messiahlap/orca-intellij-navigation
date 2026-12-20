@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { normalizeLocations, type NavigationKind, type Position, type SemanticSpan, type Target } from './types.ts'
+import { errorMessage, normalizeLocations, type NavigationKind, type Position, type SemanticSpan, type Target } from './types.ts'
 
 export type StdioLspOptions = {
   name: string
@@ -125,7 +125,7 @@ export class StdioLsp {
       let result: unknown = null
       if (message.method === 'workspace/configuration') result = (message.params?.items ?? []).map((item: { section?: string }) => this.options.configuration?.(item.section) ?? null)
       else if (message.method === 'client/registerCapability') result = null
-      void this.send({ jsonrpc: '2.0', id: message.id, result })
+      void this.send({ jsonrpc: '2.0', id: message.id, result }).catch((error) => this.options.log?.(`Failed to answer ${message.method}: ${errorMessage(error)}`))
       return
     }
     if (message.method === 'window/logMessage' || message.method === 'window/showMessage') this.options.log?.(`${this.options.name}: ${message.params?.message ?? ''}`)

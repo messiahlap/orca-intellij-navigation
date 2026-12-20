@@ -7,7 +7,7 @@ import path from 'node:path'
 import { Socket } from 'node:net'
 import { pathToFileURL } from 'node:url'
 import { resolveProjectJdk } from './jdk.ts'
-import { normalizeLocations, type NavigationKind, type Position, type Target } from './types.ts'
+import { errorMessage, normalizeLocations, type NavigationKind, type Position, type Target } from './types.ts'
 
 export type LspOptions = { root: string; serverPath: string; acceptEula: boolean; projectJavaHome?: string; eulaHashRequired?: boolean; indexDir?: string; runtime?: Runtime; log?: (message: string) => void }
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
@@ -179,7 +179,7 @@ export class IntelliJLsp {
     }
     if (message.id !== undefined && message.method) {
       const result = message.method === 'workspace/configuration' ? (message.params?.items ?? []).map(() => null) : null
-      void this.send({ jsonrpc: '2.0', id: message.id, result })
+      void this.send({ jsonrpc: '2.0', id: message.id, result }).catch((error) => this.options.log?.(`Failed to answer ${message.method}: ${errorMessage(error)}`))
       return
     }
     if (message.method === 'window/logMessage' || message.method === 'window/showMessage') this.options.log?.(message.params?.message ?? '')

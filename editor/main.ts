@@ -147,11 +147,13 @@ style.textContent = `
   #candidates { overflow: auto; border-right: 1px solid #444; }
   .candidate { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; padding: 8px 12px; font: 12px var(--orca-font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .candidate.selected { background: #214283; color: white; }
-  #preview { margin: 0; padding: 12px; overflow: auto; color: #a9b7c6; background: #252525; font: 12px/1.5 var(--orca-font-mono); white-space: pre-wrap; }
+  .external-badge { margin-left: 8px; padding: 1px 6px; border-radius: 3px; background: #6b4e16; color: #f0c36d; font: 600 10px var(--orca-font-sans); vertical-align: middle; }
+  #preview { margin: 0; padding: 12px; overflow: auto; color: #a9b7c6; background: #252525; font: 12px/1.5 var(--orca-font-mono); white-space: pre-wrap; user-select: text; }
   #preview[hidden] { display: none; }
   #preview-pane { min-height: 0; display: grid; }
   #preview-pane > * { grid-area: 1 / 1; min-height: 0; }
-  #preview-code { overflow: auto; background: #252525; }
+  #preview-code { overflow: auto; background: #252525; user-select: text; }
+  #preview-code .cm-content, #preview-code .cm-line { user-select: text; }
   #preview-code[hidden] { display: none; }
   #picker-help { padding: 6px 10px; color: #999; background: #3c3f41; font-size: 11px; }
   #picker-box.path-mode { width: min(760px, 92vw); height: auto; max-height: 420px; grid-template-rows: 1fr 28px; }
@@ -173,6 +175,7 @@ let currentRange: Range = { start: { line: 0, character: 0 }, end: { line: 0, ch
 let allTargets: Target[] = []
 let targets: Target[] = []
 let labels: string[] = []
+let externals: boolean[] = []
 let selected = 0
 let syncTimer: ReturnType<typeof setTimeout> | undefined
 let pathChoice: ((path: string | null) => void) | undefined
@@ -273,6 +276,7 @@ async function navigate(kind: NavigationKind): Promise<void> {
     if (result.opened) return status(`Opened ${kind}`)
     allTargets = result.targets
     labels = result.labels
+    externals = result.externals ?? []
     if (!allTargets.length) return status(`No ${kind} results`)
     openPicker()
     status(`${allTargets.length} ${kind} result${allTargets.length === 1 ? '' : 's'}`)
@@ -290,6 +294,7 @@ async function ancestors(position: number): Promise<void> {
     if (result.opened) return status('Opened supertype')
     allTargets = result.targets
     labels = result.labels
+    externals = result.externals ?? []
     if (!allTargets.length) return status('No supertypes resolved')
     openPicker()
     status(`${allTargets.length} supertype result${allTargets.length === 1 ? '' : 's'}`)
@@ -331,16 +336,27 @@ function renderCandidates(): void {
   targets = allTargets.filter((target, index) => `${labels[index]} ${target.uri}`.toLowerCase().includes(query))
   selected = Math.max(0, Math.min(selected, targets.length - 1))
   $('candidates').replaceChildren(...targets.map((target, index) => {
+    const external = externals[allTargets.indexOf(target)]
     const button = document.createElement('button')
     button.className = `candidate${index === selected ? ' selected' : ''}`
     button.textContent = labels[allTargets.indexOf(target)]
-    button.title = target.uri
+    if (external) {
+      const badge = document.createElement('span')
+      badge.className = 'external-badge'
+      badge.textContent = 'external'
+      button.append(badge)
+    }
+    button.title = external ? `${target.uri}\nExternal library; sources are not available` : target.uri
     button.onclick = () => { selected = index; void openSelected() }
     button.onmousemove = () => { if (selected !== index) { selected = index; renderCandidates() } }
     return button
   }))
   const target = targets[selected]
   if (!target) { showPreviewText('No matches'); return }
+  if (externals[allTargets.indexOf(target)]) {
+    showPreviewText(`External dependency\n${labels[allTargets.indexOf(target)]}\n\nThis symbol comes from a library outside the workspace. Navigation into external dependencies is not supported yet.`)
+    return
+  }
   void request<Preview>('preview', { target }).then((preview) => {
     if (targets[selected] !== target) return
     showPreviewCode(preview)
@@ -350,6 +366,7 @@ function renderCandidates(): void {
 async function openSelected(): Promise<void> {
   const target = targets[selected]
   if (!target) return
+  if (externals[allTargets.indexOf(target)]) { status('External library: sources are not available', true); return }
   try { await request('open-target', { target }); closePicker() } catch (error) { status(String(error), true) }
 }
 async function history(direction: 'back' | 'forward'): Promise<void> {

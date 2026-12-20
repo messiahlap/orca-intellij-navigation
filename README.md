@@ -1,6 +1,6 @@
 # Orca IntelliJ Navigation
 
-Первый прототип Orca custom editor для Kotlin (`.kt`, `.kts`) и Java. Навигация использует официальный **Java & Kotlin by IntelliJ IDEA LSP** (`JetBrains.intellij-server`) через persistent socket/multi-client server и стандартный LSP. Редактирование и сохранение остаются на `orca.document.session`.
+Первый прототип Orca custom editor для Kotlin (`.kt`, `.kts`) и Java. Поддерживаются два движка навигации: **Ultimate-IntelliJ** — официальный **Java & Kotlin by IntelliJ IDEA LSP** (`JetBrains.intellij-server`) через persistent socket/multi-client server, и **free** — связка открытых **Kotlin LSP** (тот же IntelliJ server в free-сборке) и **Eclipse JDT-LS** (Java, stdio). Движок переключается кнопкой в тулбаре редактора. Редактирование и сохранение остаются на `orca.document.session`.
 
 ## Возможности
 
@@ -8,13 +8,20 @@
 - Cmd/Ctrl+Alt+B и gutter `↓` — implementations классов и методов.
 - Иконки наследников показываются только у объявлений, для которых IntelliJ LSP реально нашёл implementations: после attach и каждой синхронизации worker выполняет `textDocument/implementation` по локальным объявлениям классов/методов (Kotlin `class`/`interface`/`object`/`fun` и Java class/interface/методы), и gutter обновляется по результатам.
 - Shift+F12 — references.
-- Несколько результатов открываются в picker с фильтром и read-only preview: блок соответствующего метода/класса (с аннотациями, по балансу фигурных скобок, максимум 300 строк) плюс по 10 строк контекста выше и ниже, с подсветкой синтаксиса CodeMirror, номерами строк файла и выделением target range; Enter открывает выбранный результат, Esc закрывает picker.
+- Несколько результатов открываются в picker с фильтром и read-only preview: блок соответствующего метода/класса (с аннотациями, по балансу фигурных скобок, максимум 300 строк) плюс по 10 строк контекста выше и ниже, с подсветкой синтаксиса CodeMirror, номерами строк файла и выделением target range; Enter открывает выбранный результат, Esc закрывает picker. Текст preview можно выделять и копировать.
+- Внешние зависимости: цели вне workspace (`jar://`, `jrt://`, `jdt://` и `file:` вне корня) не открываются, но показываются в picker с бейджем **external** и именем библиотеки — `group:artifact:version` для Gradle/Maven-кэшей, имя jar-файла, модуль JDK (`java.base`) для `jrt://`/`jdt://`. В preview выводится пояснение, Enter сообщает, что исходники недоступны. Это работает на обоих движках: JDT-LS отдаёт навигацию в бинарные классы благодаря `extendedClientCapabilities.classFileContentsSupport`, которую плагин передаёт при инициализации.
 - Gutter `↑` у классов/интерфейсов с супертипами — восходящий picker: имена предков из списка `: Super` (Kotlin) или `extends`/`implements` (Java) разрешаются через `textDocument/definition`. Для `override fun` (Kotlin) и `@Override` (Java) `↑` у метода ищет одноимённые объявления в разрешённых файлах предков (текстовый поиск объявления по имени, без учёта сигнатур типов). Прямой LSP-запрос override→base сервер не поддерживает: `definition` возвращает сам override, `declaration` не поддерживается, `typeDefinition` ведёт к типу результата.
 - Cmd+[ / Cmd+] на macOS, Ctrl+Alt+Left / Ctrl+Alt+Right на Windows/Linux — back/forward.
 - IDEA Dark-подобная цветовая схема редактора.
 - Синхронизация несохранённых изменений с LSP и сохранение через стандартную Orca document session.
 
 Vue, TypeScript, запуск/отладка и другие функции OrcaJ в этот прототип не входят.
+
+## Free engine: Kotlin LSP + JDT-LS
+
+Альтернатива проприетарному серверу, не требующая лицензии JetBrains: Kotlin обслуживает free-сборка Kotlin LSP, Java — Eclipse JDT-LS. В диалоге настройки (кнопка движка в тулбаре → Setup) доступны **Download and install** (Kotlin LSP ставится в `~/.cache/orca-intellij-navigation/kotlin-server`, JDT-LS — в `~/.cache/orca-intellij-navigation/jdtls`) или ручные пути к существующим установкам. Выбор языков для free-движка задаётся per-project в `.orca/intellij-navigation.json`: `{ "freeLanguages": "both" | "kotlin" | "java" }`.
+
+В режиме `both` Java-файлы обслуживает JDT-LS, Kotlin — Kotlin LSP; если сервер не нашёл цель, выполняется fallback на другой сервер и текстовый cross-language поиск по исходникам. JDK проекта разрешается тем же resolver'ом (см. ниже) и передаётся JDT-LS как runtime, а Kotlin LSP — как `defaultSdk`.
 
 ## Установка IntelliJ LSP
 
@@ -91,7 +98,7 @@ orca plugin validate . --json
 orca plugin check . --json
 ```
 
-Автономные fixtures находятся в `fixtures/mixed` (OpenJDK 25) и `fixtures/mixed21` (Temurin 21) и не зависят от других проектов. Реальная LSP-проверка после установки сервера и принятия EULA:
+Автономные fixtures находятся в `fixtures/mixed` (OpenJDK 25), `fixtures/mixed21` (Temurin 21) и `fixtures/gradle` (Gradle-проект с внешними зависимостями kotlin-stdlib 2.0.21 и Guava 33.0.0-jre для проверки бейджа external; первый импорт скачивает Gradle и зависимости). Они не зависят от других проектов. Реальная LSP-проверка после установки сервера и принятия EULA:
 
 ```sh
 INTELLIJ_SERVER_PATH="$PWD/.orca/intellij-lsp/server/bin/intellij-server" \
@@ -104,6 +111,8 @@ npm run test:integration
 
 ## Проверено в этой итерации
 
+- Внешние зависимости: на free и Ultimate-IntelliJ внешние цели подсвечиваются при Cmd/Ctrl+hover и показываются в picker с бейджем external и именем библиотеки; проверено вручную на `fixtures/mixed` (JDK) и `fixtures/gradle` (kotlin-stdlib, Guava, JDK). Без `classFileContentsSupport` JDT-LS возвращал пустые definition для JDK-классов — capability добавлена и подтверждена прямыми LSP-запросами.
+- Unit-тесты классификатора внешних целей (`src/external.test.ts`) и сохранения `jar:`/`jrt:`/`jdt:` URI в `normalizeLocations`.
 - Manifest проходит `orca plugin validate` и `orca plugin check`.
 - Unit/document-session тесты проходят в `orca plugin test`.
 - TypeScript проходит `npm run build` / `npm run typecheck`.
@@ -116,13 +125,13 @@ npm run test:integration
 
 ## Ограничения прототипа
 
-- Только локальные workspaces и `file://` targets. `jar://`, `jrt://` и virtual dependency sources пока не открываются.
+- Только локальные workspaces. Навигация **внутрь** внешних зависимостей не открывается: `jar://`, `jrt://`, `jdt://` и файлы вне workspace отображаются в picker как external с именем библиотеки, но без исходников.
 - Текущий файл сопоставляется с workspace по полному содержимому; при совпадениях нужно выбрать путь.
 - **Restart LSP** переподключается без потери индексов. **Rebuild indexes** останавливает server, сохраняет прежний cache как `.backup-<timestamp>` и запускает полный project import/indexing; операция запрашивает подтверждение.
 - CodeMirror подсвечивает Kotlin/Java синтаксис. При Cmd/Ctrl+hover выполняется LSP definition probe и разрешимый символ подчёркивается; probe кэшируется до изменения документа. IntelliJ semantic tokens дополнительно различают классы/интерфейсы, методы, свойства и константы (`const`/`constant` или `readonly`+`static`, фиолетовый курсив); базовая подсветка остаётся активной во время загрузки или индексации.
 - Один persistent LSP server на project root; не запускайте второй экземпляр с тем же `--system-path`. Индексы desktop IDEA напрямую не используются.
-- Kotlin LSP fallback не подключён: официальный IntelliJ standalone socket-режим и тёплый reconnect подтверждены на смешанных fixtures.
-- Maven/Gradle импорт в этой итерации не проверен. Для fixture используется `.idea`/JPS без внешних зависимостей; на машине без `mvn` Maven-импорт останавливается при установке серверного import plugin.
+- На free-движке Java-файлы в проектах без Maven/Gradle JDT-LS видит как одиночные файлы (invisible project): работает навигация по JDK и текущему файлу, но cross-file resolution внутри пакета ограничен. Для полноценной работы нужен Maven/Gradle или `.idea`-проект на Ultimate-IntelliJ.
+- Maven/Gradle импорт проверен вручную на `fixtures/gradle` (free-движок): внешние цели из kotlin-stdlib и Guava подсвечиваются и показываются с бейджем external на обоих движках. На машине без `mvn` Maven-импорт останавливается при установке серверного import plugin.
 
 ## Лицензии
 
