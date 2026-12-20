@@ -1,17 +1,22 @@
 import type { OrcaWorkerApi, PanelRequestContext } from 'orca/worker'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { readFile, realpath, rename } from 'node:fs/promises'
+import { mkdir, readFile, readdir, realpath, rename, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { methodDeclarations, sourcePreview, supertypePositions } from './candidates.ts'
 import { NavigationHistory } from './history.ts'
 import { IntelliJLsp, runtimeFor } from './intellij-lsp.ts'
 import { installServer, serverExecutable } from './install.ts'
+import { ensureKotlinLsp, findKotlinExecutable, installJdtLs, installedJdtDirectory, jdtDirectory, kotlinExecutable, kotlinServerDirectory } from './install-free.ts'
+import { cacheBase } from './intellij-lsp.ts'
+import { FreeLsp } from './free-lsp.ts'
 import { findDocument, inside, localPath, projectRoot, type Workspace } from './project.ts'
-import { errorMessage, type AttachResult, type LocationSnapshot, type NavigationKind, type Position, type Range, type Target } from './types.ts'
+import { errorMessage, type AttachResult, type LocationSnapshot, type NavigationKind, type NavigationServer, type Position, type Range, type Target } from './types.ts'
 
 type Session = { workspace: Workspace; serverRoot: string; path: string; uri: string; text: string }
-const servers = new Map<string, IntelliJLsp>()
+const servers = new Map<string, NavigationServer>()
+const startingServers = new Map<string, Promise<NavigationServer>>()
 const histories = new Map<string, NavigationHistory>()
 const sessions = new Map<string, Session>()
 const pending = new Map<string, LocationSnapshot>()
@@ -51,20 +56,55 @@ async function activeWorkspace(orca: OrcaWorkerApi): Promise<Workspace> {
   if (!workspace || workspace.hostId && workspace.hostId !== 'local') throw new Error('IntelliJ LSP currently supports local Orca workspaces only')
   return { id: workspace.id, root: await realpath(workspace.path) }
 }
-async function serverFor(orca: OrcaWorkerApi, session: Session): Promise<IntelliJLsp> {
+async function serverFor(orca: OrcaWorkerApi, session: Session): Promise<NavigationServer> {
   const existing = servers.get(session.serverRoot)
   if (existing) return existing
+  const pending = startingServers.get(session.serverRoot)
+  if (pending) return pending
+  const starting = createServer(orca, session)
+  startingServers.set(session.serverRoot, starting)
+  try {
+    const server = await starting
+    servers.set(session.serverRoot, server)
+    return server
+  } finally {
+    startingServers.delete(session.serverRoot)
+  }
+}
+
+async function createServer(orca: OrcaWorkerApi, session: Session): Promise<NavigationServer> {
   const settings = await orca.settings.get() as Record<string, unknown>
-  const server = new IntelliJLsp({
-    root: session.serverRoot,
-    serverPath: String(settings.serverPath ?? ''),
-    acceptEula: settings.acceptJetBrainsEula === true,
-    projectJavaHome: settings.projectJavaHome ? String(settings.projectJavaHome) : undefined,
-    log: (message) => orca.log(message)
-  })
-  servers.set(session.serverRoot, server)
-  try { await server.start() } catch (error) { servers.delete(session.serverRoot); throw error }
+  const log = (message: string) => orca.log(message)
+  const projectJavaHome = settings.projectJavaHome ? String(settings.projectJavaHome) : undefined
+  let server: NavigationServer
+  if (settings.engine === 'free') {
+    const languages = (await projectConfig(session)).freeLanguages ?? 'both'
+    const kotlinPath = languages === 'java' ? '' : settings.kotlinLspPath ? await kotlinExecutable(String(settings.kotlinLspPath)) : await ensureKotlinLsp(log)
+    const jdtPath = languages === 'kotlin' ? '' : settings.jdtLsPath ? await jdtDirectory(String(settings.jdtLsPath)) : await installJdtLs(log)
+    server = new FreeLsp({ root: session.serverRoot, kotlinPath, jdtPath, languages, projectJavaHome, log })
+  } else {
+    server = new IntelliJLsp({
+      root: session.serverRoot,
+      serverPath: String(settings.serverPath ?? ''),
+      acceptEula: settings.acceptJetBrainsEula === true,
+      projectJavaHome,
+      log
+    })
+  }
+  await server.start()
   return server
+}
+type ProjectConfig = { freeLanguages?: 'both' | 'kotlin' | 'java' }
+function projectConfigPath(session: Session): string {
+  return path.join(session.workspace.root, '.orca', 'intellij-navigation.json')
+}
+async function projectConfig(session: Session): Promise<ProjectConfig> {
+  return readFile(projectConfigPath(session), 'utf8').then((text) => JSON.parse(text) as ProjectConfig, () => ({} as ProjectConfig))
+}
+async function engineConfigured(settings: Record<string, unknown>, engine: 'free' | 'intellij'): Promise<boolean> {
+  if (engine === 'intellij') return Boolean(settings.serverPath)
+  if (settings.kotlinLspPath && settings.jdtLsPath) return true
+  return Boolean(await findKotlinExecutable(kotlinServerDirectory())) && Boolean(await installedJdtDirectory())
 }
 function origin(session: Session, range: Range, scrollTop?: number): LocationSnapshot {
   return { uri: session.uri, range, ...(typeof scrollTop === 'number' ? { scrollTop } : {}) }
@@ -121,9 +161,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     const session: Session = { workspace, serverRoot: await projectRoot(file, workspace.root), path: file, uri: pathToFileURL(file).href, text }
     sessions.set(caller.panel.id, session)
     const destination = pending.get(session.uri)
-    const result: AttachResult = { uri: session.uri, path: file, root: workspace.root, selection: destination?.range ?? null, ...(destination?.scrollTop !== undefined ? { scrollTop: destination.scrollTop } : {}) }
+    const settings = await orca.settings.get() as Record<string, unknown>
+    const result: AttachResult = { uri: session.uri, path: file, root: workspace.root, selection: destination?.range ?? null, ...(destination?.scrollTop !== undefined ? { scrollTop: destination.scrollTop } : {}), engine: settings.engine === 'free' ? 'free' : 'intellij' }
     void serverFor(orca, session).then((server) => server.sync(session.uri, text)).then(() => {
-      if (sessions.get(caller.panel.id) === session) orca.panels.post('status', { message: 'IntelliJ LSP connected', ready: true }, { panel: caller.panel.id })
+      if (sessions.get(caller.panel.id) === session) orca.panels.post('status', { message: 'Language server connected', ready: true }, { panel: caller.panel.id })
     }).catch((error) => orca.panels.post('status', { message: errorMessage(error), ready: false }, { panel: caller.panel.id }))
     historyState(orca, workspace.root)
     return result
@@ -274,7 +315,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     servers.delete(session.serverRoot)
     const server = await serverFor(orca, session)
     await server.sync(session.uri, session.text)
-    orca.panels.post('status', { message: 'IntelliJ LSP connected', ready: true }, { panel: caller.panel.id })
+    orca.panels.post('status', { message: 'Language server connected', ready: true }, { panel: caller.panel.id })
     return { ok: true }
   }
 
@@ -288,6 +329,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     sessionFor(caller)
     const executable = await serverExecutable(String(object(input).serverPath ?? ''))
     await orca.settings.set('serverPath', executable)
+    await orca.settings.set('engine', 'intellij')
     return reconnectSession(caller)
   })
 
@@ -298,6 +340,134 @@ export default function activate(orca: OrcaWorkerApi): void {
       orca.panels.post('setup-progress', { message }, { panel: caller.panel.id })
     })
     await orca.settings.set('serverPath', executable)
+    await orca.settings.set('engine', 'intellij')
+    return reconnectSession(caller)
+  })
+
+  handle('get-setup', async () => {
+    const settings = await orca.settings.get() as Record<string, unknown>
+    return {
+      engine: settings.engine === 'free' ? 'free' : 'intellij',
+      serverPath: String(settings.serverPath ?? ''),
+      kotlinLspPath: String(settings.kotlinLspPath ?? '') || await findKotlinExecutable(kotlinServerDirectory()) || '',
+      jdtLsPath: String(settings.jdtLsPath ?? '') || await installedJdtDirectory() || '',
+      configured: {
+        intellij: Boolean(settings.serverPath),
+        free: await engineConfigured(settings, 'free')
+      },
+      install: {
+        intellijDir: path.join(cacheBase(), 'server'),
+        kotlinDir: kotlinServerDirectory(),
+        jdtDir: path.join(cacheBase(), 'jdtls')
+      }
+    }
+  })
+
+  handle('pick-path', async (input) => {
+    const kind = object(input).kind === 'directory' ? 'directory' : 'file'
+    const displayEnv = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY
+      ? await (async () => {
+        const env: NodeJS.ProcessEnv = {}
+        const runtimeDir = process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.() ?? 1000}`
+        const runtimeEntries = await readdir(runtimeDir).catch(() => [] as string[])
+        const wayland = runtimeEntries.find((entry) => /^wayland-\d+$/.test(entry))
+        if (wayland) { env.XDG_RUNTIME_DIR = runtimeDir; env.WAYLAND_DISPLAY = wayland }
+        const x11Entries = await readdir('/tmp/.X11-unix').catch(() => [] as string[])
+        const display = x11Entries.map((entry) => /^X(\d+)$/.exec(entry)?.[1]).find(Boolean)
+        if (display) env.DISPLAY = `:${display}`
+        return env
+      })()
+      : {}
+    const candidates: [string, string[]][] = process.platform === 'darwin'
+      ? [['osascript', ['-e', `POSIX path of (choose ${kind === 'directory' ? 'folder' : 'file'})`]]]
+      : process.platform === 'win32'
+        ? [['powershell', ['-NoProfile', '-Command', kind === 'directory'
+          ? 'Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; if ($d.ShowDialog() -eq "OK") { $d.SelectedPath }'
+          : 'Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; if ($d.ShowDialog() -eq "OK") { $d.FileName }']]]
+        : kind === 'directory'
+          ? [['zenity', ['--file-selection', '--directory']], ['kdialog', ['--getexistingdirectory', homedir()]]]
+          : [['zenity', ['--file-selection']], ['kdialog', ['--getopenfilename', homedir()]]]
+    let sawDialog = false
+    for (const [command, args] of candidates) {
+      const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+        const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...displayEnv } })
+        let stdout = ''
+        let stderr = ''
+        child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8') })
+        child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8') })
+        child.once('error', reject)
+        child.once('exit', (code) => resolve({ code, stdout, stderr }))
+      }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return undefined
+        throw error
+      })
+      if (!result) continue
+      sawDialog = true
+      if (result.code === 0) {
+        const picked = result.stdout.trim().split(/\r?\n/)[0]
+        return { path: picked || null }
+      }
+      if (result.stderr.includes('Failed to open display') || result.stderr.includes('cannot open display')) {
+        throw new Error(`${command} failed: ${result.stderr.trim().slice(-300)}`)
+      }
+      if (result.code === 1) return { path: null }
+      if (result.stderr.trim() && result.code !== 0) throw new Error(`${command} failed: ${result.stderr.trim().slice(-300)}`)
+    }
+    if (!sawDialog) throw new Error('No native file dialog available: install zenity or kdialog, or enter the path manually')
+    return { path: null }
+  })
+
+  handle('get-project-config', async (_input, caller) => {
+    const session = sessionFor(caller)
+    return { freeLanguages: (await projectConfig(session)).freeLanguages ?? 'both' }
+  })
+
+  handle('set-project-config', async (input, caller) => {
+    const session = sessionFor(caller)
+    const value = object(input).freeLanguages
+    const freeLanguages = value === 'kotlin' || value === 'java' ? value : 'both'
+    await mkdir(path.dirname(projectConfigPath(session)), { recursive: true })
+    await writeFile(projectConfigPath(session), JSON.stringify({ freeLanguages }, null, 2) + '\n')
+    await servers.get(session.serverRoot)?.dispose()
+    servers.delete(session.serverRoot)
+    return reconnectSession(caller)
+  })
+
+  handle('set-engine', async (input, caller) => {
+    sessionFor(caller)
+    const engine = object(input).engine === 'free' ? 'free' : 'intellij'
+    const settings = await orca.settings.get() as Record<string, unknown>
+    if (!await engineConfigured(settings, engine)) {
+      throw new Error(engine === 'free' ? 'Free engine is not configured yet: use Download and install or point to existing installations first' : 'IntelliJ LSP is not configured yet: use Download and install or point to an existing installation first')
+    }
+    await orca.settings.set('engine', engine)
+    await Promise.all([...servers.values()].map((server) => server.dispose()))
+    servers.clear()
+    return reconnectSession(caller)
+  })
+
+  handle('install-free', async (_input, caller) => {
+    sessionFor(caller)
+    const progress = (message: string) => {
+      orca.log(message)
+      orca.panels.post('setup-progress', { message }, { panel: caller.panel.id })
+    }
+    await ensureKotlinLsp(progress)
+    await installJdtLs(progress)
+    await orca.settings.set('engine', 'free')
+    return reconnectSession(caller)
+  })
+
+  handle('set-free-paths', async (input, caller) => {
+    sessionFor(caller)
+    const data = object(input)
+    const kotlinPath = await kotlinExecutable(String(data.kotlinLspPath ?? ''))
+    const jdtPath = await jdtDirectory(String(data.jdtLsPath ?? ''))
+    const managedKotlin = await findKotlinExecutable(kotlinServerDirectory())
+    const managedJdt = await installedJdtDirectory()
+    await orca.settings.set('kotlinLspPath', kotlinPath === managedKotlin ? '' : kotlinPath)
+    await orca.settings.set('jdtLsPath', jdtPath === managedJdt ? '' : jdtPath)
+    await orca.settings.set('engine', 'free')
     return reconnectSession(caller)
   })
 
@@ -362,19 +532,30 @@ export default function activate(orca: OrcaWorkerApi): void {
   handle('reindex', async (_input, caller) => {
     const session = sessionFor(caller)
     const progress = (message: string, ready: boolean) => orca.panels.post('status', { message, ready }, { panel: caller.panel.id })
-    progress('Stopping IntelliJ LSP and backing up project cache…', false)
+    progress('Stopping the language server and backing up project cache…', false)
     const running = servers.get(session.serverRoot)
     if (running) await running.stopServer()
     servers.delete(session.serverRoot)
     const runtime = runtimeFor(session.serverRoot)
+    const pidFiles = [runtime.pidFile, path.join(runtime.directory, 'free', 'kotlin', 'pid'), path.join(runtime.directory, 'free', 'jdt.pid')]
+    for (const pidFile of pidFiles) {
+      const pid = await readFile(pidFile, 'utf8').then((text) => Number(text.trim()), () => 0)
+      if (pid <= 0) continue
+      const alive = () => { try { process.kill(pid, 0); return true } catch { return false } }
+      if (!alive()) continue
+      try { process.kill(pid, 'SIGTERM') } catch { continue }
+      const deadline = Date.now() + 5000
+      while (alive() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100))
+      if (alive()) try { process.kill(pid, 'SIGKILL') } catch { /* Already gone. */ }
+    }
     await rename(runtime.directory, `${runtime.directory}.backup-${Date.now()}`).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error
     })
-    progress('Cache backed up. Starting IntelliJ LSP with empty indexes…', false)
+    progress('Cache backed up. Starting the language server with empty indexes…', false)
     const server = await serverFor(orca, session)
     await server.sync(session.uri, session.text)
-    progress('Full project import started; IntelliJ is rebuilding its indexes', true)
-    return { ok: true, message: 'Full project import started; IntelliJ is rebuilding its indexes' }
+    progress('Full project import started; the language server is rebuilding its indexes', true)
+    return { ok: true, message: 'Full project import started; the language server is rebuilding its indexes' }
   })
 
   handle('reconnect', async (_input, caller) => {

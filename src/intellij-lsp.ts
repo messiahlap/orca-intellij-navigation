@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 import { resolveProjectJdk } from './jdk.ts'
 import { normalizeLocations, type NavigationKind, type Position, type Target } from './types.ts'
 
-export type LspOptions = { root: string; serverPath: string; acceptEula: boolean; projectJavaHome?: string; log?: (message: string) => void }
+export type LspOptions = { root: string; serverPath: string; acceptEula: boolean; projectJavaHome?: string; eulaHashRequired?: boolean; indexDir?: string; runtime?: Runtime; log?: (message: string) => void }
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
 type Runtime = { directory: string; portFile: string; pidFile: string; lockFile: string; logFile: string }
 
@@ -63,9 +63,9 @@ export class IntelliJLsp {
   }
 
   private async launch(): Promise<void> {
-    if (!this.options.acceptEula) throw new Error('Read the EULA.txt in your IntelliJ LSP distribution, then enable “Accept the JetBrains EULA” in the plugin settings')
+    if (this.options.eulaHashRequired !== false && !this.options.acceptEula) throw new Error('Read the EULA.txt in your IntelliJ LSP distribution, then enable “Accept the JetBrains EULA” in the plugin settings')
     if (!path.isAbsolute(this.options.serverPath)) throw new Error('Set an absolute IntelliJ LSP executable path in the plugin settings')
-    const runtime = runtimeFor(this.options.root)
+    const runtime = this.options.runtime ?? runtimeFor(this.options.root)
     await mkdir(runtime.directory, { recursive: true })
     let socket: Socket | undefined
     const oldPort = await readFile(runtime.portFile, 'utf8').then((text) => Number(text.split(/\r?\n/)[0]), () => 0)
@@ -89,12 +89,12 @@ export class IntelliJLsp {
       await rm(runtime.portFile, { force: true })
       await rm(runtime.pidFile, { force: true })
       const serverDir = path.dirname(path.dirname(this.options.serverPath))
-      const eula = createHash('sha256').update(await readFile(path.join(serverDir, 'EULA.txt'))).digest('hex').slice(0, 16)
+      const eula = this.options.eulaHashRequired === false ? undefined : createHash('sha256').update(await readFile(path.join(serverDir, 'EULA.txt'))).digest('hex').slice(0, 16)
       const jbr = path.join(serverDir, 'jbr', ...(process.platform === 'darwin' ? ['Contents', 'Home'] : []))
       const logFd = openSync(runtime.logFile, 'a')
       this.child = spawn(this.options.serverPath, [
         '--socket=127.0.0.1:0', '--multi-client', `--system-path=${path.join(runtime.directory, 'system')}`,
-        `--port-file=${runtime.portFile}`, '--idle-timeout=8h', `--eula=${eula}`
+        `--port-file=${runtime.portFile}`, '--idle-timeout=8h', ...(eula ? [`--eula=${eula}`] : [])
       ], {
         cwd: this.options.root,
         detached: true,
@@ -145,7 +145,7 @@ export class IntelliJLsp {
         window: { workDoneProgress: true },
         general: { positionEncodings: ['utf-16'] }
       },
-      initializationOptions: { dataSharing: 'none', ...(jdk.home ? { defaultSdk: jdk.home } : {}) }
+      initializationOptions: { dataSharing: 'none', ...(jdk.home ? { defaultSdk: jdk.home } : {}), ...(this.options.indexDir ? { indexDir: this.options.indexDir } : {}) }
     }, 300_000)
     this.semanticLegend = initialized.capabilities?.semanticTokensProvider?.legend?.tokenTypes ?? []
     this.semanticModifierLegend = initialized.capabilities?.semanticTokensProvider?.legend?.tokenModifiers ?? []
@@ -274,7 +274,7 @@ export class IntelliJLsp {
 
   async stopServer(): Promise<void> {
     if (this.stopped) return
-    const runtime = runtimeFor(this.options.root)
+    const runtime = this.options.runtime ?? runtimeFor(this.options.root)
     try {
       await this.request('shutdown', undefined, 3000)
       await this.notify('exit', undefined)
