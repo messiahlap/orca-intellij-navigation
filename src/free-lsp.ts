@@ -86,7 +86,7 @@ export class FreeLsp implements NavigationServer {
       ],
       pidFile: path.join(runtimeFor(this.options.root).directory, 'free', 'jdt.pid'),
       env: jdk.home ? { JAVA_HOME: jdk.home } : {},
-      initializationOptions: { settings },
+      initializationOptions: { settings, extendedClientCapabilities: { classFileContentsSupport: true } },
       configuration: (section) => section === 'java' ? settings.java : section ? null : settings,
       log: (message) => this.options.log?.(message)
     })

@@ -1,6 +1,6 @@
 import type { OrcaWorkerApi, PanelRequestContext } from 'orca/worker'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdir, readFile, readdir, realpath, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, realpath, rename, writeFile, appendFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -12,6 +12,7 @@ import { ensureKotlinLsp, findKotlinExecutable, installJdtLs, installedJdtDirect
 import { cacheBase } from './intellij-lsp.ts'
 import { FreeLsp } from './free-lsp.ts'
 import { findDocument, inside, localPath, projectRoot, type Workspace } from './project.ts'
+import { externalLibrary } from './external.ts'
 import { errorMessage, type AttachResult, type LocationSnapshot, type NavigationKind, type NavigationServer, type Position, type Range, type Target } from './types.ts'
 
 type Session = { workspace: Workspace; serverRoot: string; path: string; uri: string; text: string }
@@ -21,6 +22,7 @@ const histories = new Map<string, NavigationHistory>()
 const sessions = new Map<string, Session>()
 const pending = new Map<string, LocationSnapshot>()
 let orcaApi: OrcaWorkerApi | undefined
+let crashLoggingInstalled = false
 let licenseLogin: { child: ChildProcess; url: string; exited: Promise<void> } | undefined
 
 function object(input: unknown): Record<string, unknown> {
@@ -114,6 +116,8 @@ function historyState(orca: OrcaWorkerApi, root: string): void {
   for (const [panel, session] of sessions) if (session.workspace.root === root) orca.panels.post('history', state, { panel })
 }
 async function openTarget(orca: OrcaWorkerApi, session: Session, target: LocationSnapshot): Promise<void> {
+  const external = externalLibrary(session.workspace.root, target.uri)
+  if (external) throw new Error(`${external} is an external library; sources are not available`)
   const file = await realpath(localPath(target.uri))
   if (!inside(session.workspace.root, file)) throw new Error('Navigation target is outside the current workspace')
   pending.set(target.uri, target)
@@ -139,11 +143,26 @@ function containingClass(text: string, position: Position): Position | undefined
 }
 
 function targetLabel(session: Session, target: Target): string {
+  const external = externalLibrary(session.workspace.root, target.uri)
+  if (external) return `${external}:${target.range.start.line + 1}`
   try { return `${path.relative(session.workspace.root, localPath(target.uri))}:${target.range.start.line + 1}` } catch { return target.uri }
+}
+function targetFlags(session: Session, targets: Target[]): boolean[] {
+  return targets.map((target) => externalLibrary(session.workspace.root, target.uri) !== undefined)
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
   orcaApi = orca
+  if (!crashLoggingInstalled) {
+    crashLoggingInstalled = true
+    const report = (kind: string, error: unknown): void => {
+      const line = `${new Date().toISOString()} ${kind}: ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`
+      orca.log(line.trimEnd())
+      void appendFile(path.join(cacheBase(), 'worker-errors.log'), line).catch(() => {})
+    }
+    process.on('unhandledRejection', (error) => report('unhandledRejection', error))
+    process.on('uncaughtException', (error) => report('uncaughtException', error))
+  }
   const handle = (name: string, handler: (input: unknown, caller: PanelRequestContext) => unknown): void => {
     orca.panels.handle(name as never, (async (input: unknown, caller: PanelRequestContext) => {
       try { return await handler(input, caller) } catch (error) { orca.log(`${name}: ${errorMessage(error)}`); throw error }
@@ -216,17 +235,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     session.text = textOf(input)
     const server = await serverFor(orca, session)
     const targets = await server.navigate(session.uri, session.text, positionOf(data.position), kind)
+    const externals = targetFlags(session, targets)
     const currentRange = data.range as Range
-    if (targets.length && (kind !== 'definition' || targets.length === 1)) {
+    if (targets.length && !externals.every(Boolean) && (kind !== 'definition' || targets.length === 1)) {
       if (!histories.has(session.workspace.root)) histories.set(session.workspace.root, new NavigationHistory())
       histories.get(session.workspace.root)!.record(origin(session, currentRange, typeof data.scrollTop === 'number' ? data.scrollTop : undefined))
       historyState(orca, session.workspace.root)
     }
-    if (kind === 'definition' && targets.length === 1) {
+    if (kind === 'definition' && targets.length === 1 && !externals[0]) {
       await openTarget(orca, session, targets[0])
       return { targets: [], opened: true }
     }
-    return { targets, labels: targets.map((target) => targetLabel(session, target)), opened: false }
+    return { targets, labels: targets.map((target) => targetLabel(session, target)), externals, opened: false }
   })
 
   handle('ancestors', async (input, caller) => {
@@ -254,6 +274,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       for (const point of bases) {
         const definitions = await server.navigate(session.uri, session.text, point, 'definition').catch(() => [] as Target[])
         for (const definition of definitions) {
+          if (externalLibrary(session.workspace.root, definition.uri)) continue
           const open = [...sessions.values()].find((other) => other.uri === definition.uri)
           const text = open?.text ?? await readFile(localPath(definition.uri), 'utf8').catch(() => '')
           if (!text) continue
@@ -261,21 +282,23 @@ export default function activate(orca: OrcaWorkerApi): void {
         }
       }
     }
-    if (targets.length) {
+    if (targets.some((target) => !externalLibrary(session.workspace.root, target.uri))) {
       if (!histories.has(session.workspace.root)) histories.set(session.workspace.root, new NavigationHistory())
       histories.get(session.workspace.root)!.record(origin(session, data.range as Range, typeof data.scrollTop === 'number' ? data.scrollTop : undefined))
       historyState(orca, session.workspace.root)
     }
-    if (targets.length === 1) {
+    if (targets.length === 1 && !externalLibrary(session.workspace.root, targets[0].uri)) {
       await openTarget(orca, session, targets[0])
       return { targets: [], opened: true }
     }
-    return { targets, labels: targets.map((target) => targetLabel(session, target)), opened: false }
+    return { targets, labels: targets.map((target) => targetLabel(session, target)), externals: targetFlags(session, targets), opened: false }
   })
 
   handle('preview', async (input, caller) => {
     const session = sessionFor(caller)
     const target = targetOf(object(input).target)
+    const external = externalLibrary(session.workspace.root, target.uri)
+    if (external) throw new Error(`External dependency: ${external}; sources are not available`)
     const open = [...sessions.values()].find((other) => other.uri === target.uri)
     const text = open?.text ?? await readFile(localPath(target.uri), 'utf8')
     return sourcePreview(text, target.range, targetLabel(session, target))
