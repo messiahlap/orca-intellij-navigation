@@ -28,9 +28,30 @@
     ],
     "settings": [
       {
+        "key": "engine",
+        "title": "Navigation engine",
+        "description": "free: Kotlin LSP + Eclipse JDT.LS, no subscription needed (Kotlin LSP updates itself). intellij: proprietary IntelliJ LSP, requires an IntelliJ IDEA Ultimate subscription.",
+        "type": "string",
+        "default": "intellij"
+      },
+      {
         "key": "serverPath",
         "title": "IntelliJ LSP executable",
-        "description": "Absolute path to bin/intellij-server. lsp-router and EULA.txt must be in the same server distribution.",
+        "description": "Absolute path to bin/intellij-server. lsp-router and EULA.txt must be in the same server distribution. Requires an IntelliJ IDEA Ultimate subscription.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "kotlinLspPath",
+        "title": "Kotlin LSP executable (free engine)",
+        "description": "Optional absolute path to an existing bin/kotlin-lsp. Leave empty to let the plugin download and keep Kotlin LSP up to date automatically.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "jdtLsPath",
+        "title": "JDT.LS directory (free engine)",
+        "description": "Optional absolute path to an unpacked jdt-language-server distribution (the directory containing plugins/). Leave empty to use the plugin-managed download.",
         "type": "string",
         "default": ""
       },

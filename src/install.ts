@@ -22,7 +22,7 @@ export async function serverExecutable(candidate: string): Promise<string> {
   return candidate
 }
 
-function download(url: string, file: string, log: (message: string) => void): Promise<void> {
+export function download(url: string, file: string, log: (message: string) => void): Promise<void> {
   return new Promise((resolve, reject) => {
     get(url, (response) => {
       if (response.statusCode && response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
@@ -36,7 +36,7 @@ function download(url: string, file: string, log: (message: string) => void): Pr
       let last = 0
       response.on('data', (chunk: Buffer) => {
         received += chunk.length
-        if (total && received - last >= total / 20) { last = received; log(`Downloading IntelliJ LSP… ${Math.round(received / total * 100)}%`) }
+        if (total && received - last >= total / 20) { last = received; log(`Downloading ${path.basename(file)}… ${Math.round(received / total * 100)}%`) }
       })
       const out = createWriteStream(file)
       response.pipe(out)
@@ -47,7 +47,7 @@ function download(url: string, file: string, log: (message: string) => void): Pr
   })
 }
 
-function run(command: string, args: string[]): Promise<void> {
+export function run(command: string, args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'] })
     let stderr = ''

@@ -10,14 +10,15 @@ document.body.innerHTML = `
     <button id="forward" title="${isMac ? 'Cmd+]' : 'Ctrl+Alt+Right'}">→</button>
     <span class="separator"></span>
     <button data-nav="definition">Definition <kbd>F12</kbd></button>
-    <button data-nav="implementation">Implementations <kbd>${isMac ? '⌘⌥B' : 'Ctrl+Alt+B'}</kbd></button>
     <button data-nav="references">References <kbd>Shift+F12</kbd></button>
     <button id="reindex" title="Back up the current cache and rebuild all IntelliJ indexes for this project">Rebuild indexes</button>
     <button id="reconnect" title="Reconnect without deleting IntelliJ indexes">Restart LSP</button>
+    <span id="engine-name" role="button" tabindex="0" title="Switch the navigation engine"></span>
     <span id="file"></span>
+    <button id="engine" title="Choose the navigation engine and install or point to language servers">Engine…</button>
   </div>
   <div id="code" aria-label="Source code"></div>
-  <div id="status"><span id="status-text">Identifying file…</span><button id="setup" hidden>Set up IntelliJ LSP…</button><button id="license" hidden>Activate license…</button><button id="eula" hidden>Accept EULA…</button></div>
+  <div id="status"><span id="status-text">Identifying file…</span><button id="setup" hidden>Set up navigation…</button><button id="license" hidden>Activate license…</button><button id="eula" hidden>Accept EULA…</button></div>
   <div id="confirm-rebuild" hidden>
     <div id="confirm-box" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
       <strong id="confirm-title">Rebuild all IntelliJ indexes?</strong>
@@ -34,12 +35,37 @@ document.body.innerHTML = `
   </div>
   <div id="setup-dialog" hidden>
     <div class="confirm-box setup-box" role="dialog" aria-modal="true" aria-labelledby="setup-title">
-      <strong id="setup-title">Set up IntelliJ LSP</strong>
-      <p>Navigation needs the JetBrains IntelliJ LSP server (proprietary JetBrains software, about 430 MB download, subject to the EULA.txt in its distribution).</p>
+      <strong id="setup-title">Set up navigation</strong>
+      <select id="setup-engine" aria-label="Navigation engine">
+        <option value="free" selected>Free: Kotlin LSP + Eclipse JDT.LS (no subscription)</option>
+        <option value="intellij">IntelliJ LSP (requires IntelliJ IDEA Ultimate)</option>
+      </select>
+      <p id="setup-engine-free">No JetBrains subscription. Kotlin LSP is downloaded and kept up to date automatically; JDT.LS handles Java files.</p>
+      <p id="setup-engine-intellij" hidden>Proprietary JetBrains software. Requires an <strong>IntelliJ IDEA Ultimate</strong> subscription or trial. Best mixed Java+Kotlin navigation. Subject to the EULA.txt in its distribution.</p>
+      <p id="setup-install-info" class="install-info"></p>
+      <div id="setup-project-block" class="path-fields">
+        <label for="setup-project-lang">This project</label>
+        <select id="setup-project-lang">
+          <option value="both">Java + Kotlin (both servers)</option>
+          <option value="kotlin">Kotlin only</option>
+          <option value="java">Java only (JDT.LS)</option>
+        </select>
+        <p class="install-info">Single-language modes skip downloading and starting the other server. Saved per project in .orca/intellij-navigation.json. In the mixed mode Java→Kotlin navigation falls back to Kotlin LSP when JDT.LS has no answer.</p>
+      </div>
       <div class="setup-actions"><button id="setup-download">Download and install</button></div>
-      <p>Or use an existing installation — absolute path to <code>bin/intellij-server</code>:</p>
-      <input id="setup-path" aria-label="IntelliJ LSP executable path" placeholder="/path/to/server/bin/intellij-server">
-      <div class="setup-actions"><button id="setup-cancel">Cancel</button><button id="setup-use">Use this server</button></div>
+      <div id="setup-free-paths" class="path-fields">
+        <p>Or use existing installations:</p>
+        <label for="setup-kotlin-path">Kotlin LSP executable (<code>bin/kotlin-lsp</code>)</label>
+        <div class="path-row"><input id="setup-kotlin-path" aria-label="Kotlin LSP executable path" placeholder="/path/to/kotlin-server/bin/kotlin-lsp"><button id="browse-kotlin" title="Browse for the Kotlin LSP executable">Browse…</button></div>
+        <label for="setup-jdt-path">JDT.LS directory (contains <code>plugins/</code>)</label>
+        <div class="path-row"><input id="setup-jdt-path" aria-label="JDT.LS directory" placeholder="/path/to/jdt-language-server"><button id="browse-jdt" title="Browse for the JDT.LS directory">Browse…</button></div>
+      </div>
+      <div id="setup-intellij-paths" class="path-fields" hidden>
+        <p>Or use an existing installation:</p>
+        <label for="setup-path">IntelliJ LSP executable (<code>bin/intellij-server</code>)</label>
+        <div class="path-row"><input id="setup-path" aria-label="IntelliJ LSP executable path" placeholder="/path/to/server/bin/intellij-server"><button id="browse-intellij" title="Browse for the IntelliJ LSP executable">Browse…</button></div>
+      </div>
+      <div class="setup-actions"><button id="setup-cancel">Cancel</button><button id="setup-use">Use existing</button></div>
       <p id="setup-progress"></p>
     </div>
   </div>
@@ -58,6 +84,7 @@ document.body.innerHTML = `
       <p id="license-progress"></p>
     </div>
   </div>
+  <div id="engine-menu" hidden></div>
   <div id="picker" hidden>
     <div id="picker-box">
       <input id="filter" aria-label="Filter navigation candidates" placeholder="Filter candidates">
@@ -76,6 +103,13 @@ style.textContent = `
   button:disabled { opacity: .4; cursor: default; }
   kbd { color: #999; margin-left: 5px; font: 10px var(--orca-font-mono); }
   .separator { width: 1px; height: 20px; background: #555; margin: 0 3px; }
+  #engine-name { color: #a9b7c6; font-size: 11px; padding: 2px 6px; border: 1px solid #555; border-radius: 4px; cursor: pointer; }
+  #engine-name:hover { background: #4c5052; color: #fff; }
+  #engine-menu { position: fixed; z-index: 8; min-width: 180px; background: #2b2b2b; border: 1px solid #666; border-radius: 6px; box-shadow: 0 8px 30px #0009; overflow: hidden; }
+  #engine-menu[hidden] { display: none; }
+  .engine-choice { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; padding: 8px 12px; font-size: 12px; }
+  .engine-choice.current { color: #7aa5e8; }
+  #engine-name:empty { display: none; }
   #file { margin-left: auto; color: #aaa; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #code { min-height: 0; width: 100%; height: 100%; overflow: hidden; background: #2b2b2b; }
   #status { display: flex; align-items: center; gap: 10px; padding: 5px 10px; border-top: 1px solid #444; background: #3c3f41; color: #bbb; font-size: 11px; white-space: nowrap; overflow: hidden; }
@@ -95,7 +129,16 @@ style.textContent = `
   #license-signin[hidden] { display: none; }
   .setup-box { width: min(540px, 92vw); }
   .setup-box code { font-family: var(--orca-font-mono); }
-  #setup-path { width: 100%; padding: 6px 9px; border: 1px solid #555; border-radius: 4px; outline: none; background: #3c3f41; color: #ddd; font: 12px var(--orca-font-mono); }
+  #setup-path, #setup-kotlin-path, #setup-jdt-path { flex: 1; min-width: 0; padding: 4px 8px; border: 1px solid #555; border-radius: 4px; outline: none; background: #3c3f41; color: #ddd; font: 12px var(--orca-font-mono); }
+  #setup-engine, #setup-project-lang { width: 100%; padding: 6px 9px; margin: 12px 0 4px; border: 1px solid #555; border-radius: 4px; outline: none; background: #3c3f41; color: #ddd; font-size: 13px; }
+  #setup-project-block[hidden] { display: none; }
+  #setup-engine-free[hidden], #setup-engine-intellij[hidden] { display: none; }
+  #setup-free-paths[hidden], #setup-intellij-paths[hidden] { display: none; }
+  .confirm-box .path-fields { display: block; margin-top: 12px; }
+  .confirm-box p.install-info { color: #999; font-size: 11px; line-height: 1.5; margin: 6px 0 0; overflow-wrap: anywhere; }
+  .path-fields label { display: block; margin: 8px 0 4px; color: #bbb; font-size: 12px; }
+  .confirm-box .path-row { display: flex; align-items: center; justify-content: flex-start; gap: 6px; margin-top: 0; }
+  .path-row button { flex-shrink: 0; padding: 4px 8px; font-size: 11px; }
   #setup-progress { min-height: 18px; color: #a9b7c6; font-size: 12px; white-space: pre-wrap; }
   #picker[hidden] { display: none; }
   #picker-box { width: min(1100px, 95vw); height: min(680px, 85vh); display: grid; grid-template-rows: 42px 1fr 28px; background: #2b2b2b; border: 1px solid #666; border-radius: 7px; overflow: hidden; box-shadow: 0 12px 50px #0009; }
@@ -150,7 +193,7 @@ function status(message: string, error = false): void {
   $('status-text').textContent = message
   $('status').classList.toggle('error', error)
   $('eula').hidden = !(error && message.includes('EULA.txt'))
-  $('setup').hidden = !(error && message.includes('absolute IntelliJ LSP executable path'))
+  $('setup').hidden = !(error && (message.includes('absolute IntelliJ LSP executable path') || message.includes('not configured')))
   $('license').hidden = !(error && message.includes('JetBrains license'))
 }
 function request<T>(name: string, input: unknown = {}, timeoutMs = 120_000): Promise<T> {
@@ -190,6 +233,7 @@ async function attach(path?: string): Promise<void> {
       throw new Error('Choose a file to connect IntelliJ LSP')
     }
     $('file').textContent = result.path
+    $('engine-name').textContent = result.engine === 'free' ? 'free' : 'Ultimate-IntelliJ'
     code.setLanguage(languageFor(result.path))
     connected = true
     void refreshSemantic()
@@ -335,6 +379,10 @@ code.onChange(() => {
 })
 doc.onReplace((value) => { code.value = value })
 document.addEventListener('keydown', (event) => {
+  if (!$('engine-menu').hidden) {
+    if (event.key === 'Escape') { event.preventDefault(); closeEngineMenu() }
+    return
+  }
   if (!$('confirm-rebuild').hidden) {
     if (event.key === 'Escape') { event.preventDefault(); $('confirm-rebuild').hidden = true }
     return
@@ -392,28 +440,123 @@ $<HTMLButtonElement>('eula-accept').onclick = () => {
   status('EULA accepted. Starting IntelliJ LSP…')
   void request('accept-eula').catch((error) => status(String(error instanceof Error ? error.message : error), true))
 }
-$<HTMLButtonElement>('setup').onclick = () => {
+function refreshEngineLabel(): void {
+  void request<{ engine?: string }>('get-setup').then((setup) => {
+    $('engine-name').textContent = setup.engine === 'free' ? 'free' : 'Ultimate-IntelliJ'
+  }).catch(() => {})
+}
+type SetupInfo = { engine?: string; serverPath?: string; kotlinLspPath?: string; jdtLsPath?: string; configured?: { intellij: boolean; free: boolean }; install?: { intellijDir: string; kotlinDir: string; jdtDir: string } }
+let setupInfo: SetupInfo = {}
+function updateSetupDialog(): void {
+  const engine = selectedEngine()
+  $('setup-engine-free').hidden = engine !== 'free'
+  $('setup-engine-intellij').hidden = engine !== 'intellij'
+  $('setup-free-paths').hidden = engine !== 'free'
+  $('setup-intellij-paths').hidden = engine !== 'intellij'
+  $('setup-project-block').hidden = engine !== 'free'
+  const install = setupInfo.install
+  $('setup-install-info').textContent = !install ? '' : engine === 'free'
+    ? `Automatic install: Kotlin LSP (~500 MB) → ${install.kotlinDir}; Eclipse JDT.LS (~50 MB download, ~180 MB unpacked) → ${install.jdtDir}. Kotlin LSP is updated automatically.`
+    : `Automatic install: IntelliJ LSP (~430 MB) → ${install.intellijDir}`
+}
+function closeEngineMenu(): void { $('engine-menu').hidden = true }
+$('engine-name').onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); $('engine-name').click() } }
+$('engine-name').onclick = () => {
+  if (!$('engine-menu').hidden) return closeEngineMenu()
+  void request<SetupInfo>('get-setup').then((setup) => {
+    const rect = $('engine-name').getBoundingClientRect()
+    const menu = $('engine-menu')
+    menu.style.top = `${rect.bottom + 4}px`
+    menu.style.left = `${Math.max(8, rect.right - 180)}px`
+    const choices = [{ value: 'intellij', label: 'Ultimate-IntelliJ' }, { value: 'free', label: 'free' }] as const
+    menu.replaceChildren(...choices.map((choice) => {
+      const button = document.createElement('button')
+      const configured = setup.configured?.[choice.value] ?? false
+      button.className = `engine-choice${setup.engine === choice.value ? ' current' : ''}`
+      button.textContent = choice.label + (configured ? '' : ' (not configured)')
+      button.disabled = !configured || setup.engine === choice.value
+      button.onclick = () => {
+        closeEngineMenu()
+        status('Switching engine…')
+        void request('set-engine', { engine: choice.value }).then(() => {
+          status('Language server connected')
+          refreshEngineLabel()
+        }).catch((error) => status(String(error instanceof Error ? error.message : error), true))
+      }
+      return button
+    }))
+    menu.hidden = false
+  }).catch((error) => status(String(error instanceof Error ? error.message : error), true))
+}
+document.addEventListener('click', (event) => {
+  const target = event.target as HTMLElement
+  if (!$('engine-menu').hidden && !target.closest('#engine-menu') && !target.closest('#engine-name')) closeEngineMenu()
+})
+const openSetup = () => {
   $('setup-dialog').hidden = false
   $('setup-progress').textContent = ''
+  void request<SetupInfo>('get-setup').then((setup) => {
+    setupInfo = setup
+    $<HTMLSelectElement>('setup-engine').value = setup.engine === 'free' ? 'free' : 'intellij'
+    updateSetupDialog()
+    $<HTMLInputElement>('setup-path').value = setup.serverPath ?? ''
+    $<HTMLInputElement>('setup-kotlin-path').value = setup.kotlinLspPath ?? ''
+    $<HTMLInputElement>('setup-jdt-path').value = setup.jdtLsPath ?? ''
+  }).catch(() => {})
+  void request<{ freeLanguages?: string }>('get-project-config').then((config) => {
+    $<HTMLSelectElement>('setup-project-lang').value = config.freeLanguages ?? 'both'
+  }).catch(() => {})
   $<HTMLButtonElement>('setup-download').focus()
 }
+
+function openBrowse(target: HTMLInputElement, kind: 'file' | 'directory'): void {
+  $('setup-progress').textContent = ''
+  void request<{ path: string | null }>('pick-path', { kind }, 600_000).then((result) => {
+    if (result.path) target.value = result.path
+  }).catch((error) => { $('setup-progress').textContent = String(error instanceof Error ? error.message : error) })
+}
+$<HTMLButtonElement>('browse-kotlin').onclick = () => openBrowse($<HTMLInputElement>('setup-kotlin-path'), 'file')
+$<HTMLButtonElement>('browse-jdt').onclick = () => openBrowse($<HTMLInputElement>('setup-jdt-path'), 'directory')
+$<HTMLButtonElement>('browse-intellij').onclick = () => openBrowse($<HTMLInputElement>('setup-path'), 'file')
+$<HTMLButtonElement>('setup').onclick = openSetup
+$<HTMLButtonElement>('engine').onclick = openSetup
 $<HTMLButtonElement>('setup-cancel').onclick = () => { $('setup-dialog').hidden = true }
+function selectedEngine(): 'free' | 'intellij' {
+  return $<HTMLSelectElement>('setup-engine').value === 'intellij' ? 'intellij' : 'free'
+}
+$<HTMLSelectElement>('setup-engine').onchange = updateSetupDialog
+$<HTMLSelectElement>('setup-project-lang').onchange = () => {
+  const freeLanguages = $<HTMLSelectElement>('setup-project-lang').value
+  void request('set-project-config', { freeLanguages }).then(() => {
+    status('Language server connected')
+  }).catch((error) => { $('setup-progress').textContent = String(error instanceof Error ? error.message : error) })
+}
 $<HTMLButtonElement>('setup-download').onclick = () => {
   $<HTMLButtonElement>('setup-download').disabled = true
   $('setup-progress').textContent = 'Starting download…'
-  void request('install-server', {}, 600_000).then(() => {
+  void request(selectedEngine() === 'free' ? 'install-free' : 'install-server', {}, 600_000).then(() => {
     $('setup-dialog').hidden = true
-    status('IntelliJ LSP installed and connected')
+    status('Language server installed and connected')
+    refreshEngineLabel()
   }).catch((error) => {
     $('setup-progress').textContent = String(error instanceof Error ? error.message : error)
   }).finally(() => { $<HTMLButtonElement>('setup-download').disabled = false })
 }
 $<HTMLButtonElement>('setup-use').onclick = () => {
-  const serverPath = $<HTMLInputElement>('setup-path').value.trim()
-  void request('set-server-path', { serverPath }).then(() => {
+  const done = () => {
     $('setup-dialog').hidden = true
-    status('IntelliJ LSP connected')
-  }).catch((error) => { $('setup-progress').textContent = String(error instanceof Error ? error.message : error) })
+    status('Language server connected')
+    refreshEngineLabel()
+  }
+  const failed = (error: unknown) => { $('setup-progress').textContent = String(error instanceof Error ? error.message : error) }
+  if (selectedEngine() === 'free') {
+    const kotlinLspPath = $<HTMLInputElement>('setup-kotlin-path').value.trim()
+    const jdtLsPath = $<HTMLInputElement>('setup-jdt-path').value.trim()
+    void request('set-free-paths', { kotlinLspPath, jdtLsPath }).then(done).catch(failed)
+  } else {
+    const serverPath = $<HTMLInputElement>('setup-path').value.trim()
+    void request('set-server-path', { serverPath }).then(done).catch(failed)
+  }
 }
 orca.plugin.on('setup-progress', (value) => { $('setup-progress').textContent = (value as { message: string }).message })
 $<HTMLButtonElement>('license').onclick = () => {
