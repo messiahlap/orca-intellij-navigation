@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="120" y1="40" x2="1480" y2="860" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#11131B"/>
+      <stop offset="0.52" stop-color="#0C0E14"/>
+      <stop offset="1" stop-color="#090B10"/>
+    </linearGradient>
+    <radialGradient id="purpleGlow" cx="0" cy="0" r="1" gradientTransform="translate(1320 170) rotate(135) scale(720 650)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8B5CF6" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#8B5CF6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="blueGlow" cx="0" cy="0" r="1" gradientTransform="translate(250 820) rotate(-50) scale(580 470)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3B82F6" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#3B82F6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#B59CFF"/>
+      <stop offset="1" stop-color="#6D5DF6"/>
+    </linearGradient>
+    <linearGradient id="line" x1="1070" y1="436" x2="1270" y2="304" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#B59CFF"/>
+      <stop offset="1" stop-color="#6EE7F9"/>
+    </linearGradient>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M48 0H0V48" stroke="#FFFFFF" stroke-opacity="0.025"/>
+    </pattern>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="28" stdDeviation="32" flood-color="#000000" flood-opacity="0.55"/>
+    </filter>
+    <filter id="softGlow" x="-100%" y="-100%" width="300%" height="300%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="900" fill="url(#bg)"/>
+  <rect width="1600" height="900" fill="url(#grid)"/>
+  <rect width="1600" height="900" fill="url(#purpleGlow)"/>
+  <rect width="1600" height="900" fill="url(#blueGlow)"/>
+
+  <g transform="translate(112 104)">
+    <rect width="54" height="54" rx="16" fill="url(#brand)"/>
+    <path d="M14 29C14 20.7 20.7 14 29 14H40C40 22.3 33.3 29 25 29H14Z" fill="white" fill-opacity="0.96"/>
+    <path d="M14 36C21.7 36 28 32.3 28 25" stroke="white" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="36" cy="36" r="4" fill="white"/>
+    <text x="72" y="23" fill="#F4F4F7" font-family="Open Sans, sans-serif" font-size="18" font-weight="700" letter-spacing="3">ORCA</text>
+    <text x="72" y="44" fill="#7E8393" font-family="Open Sans, sans-serif" font-size="12" font-weight="600" letter-spacing="2.4">EDITOR PLUGIN</text>
+  </g>
+
+  <g font-family="Open Sans, sans-serif">
+    <text x="112" y="286" fill="#F5F5F7" font-size="76" font-weight="700" letter-spacing="-3.2">IntelliJ</text>
+    <text x="112" y="368" fill="#F5F5F7" font-size="76" font-weight="700" letter-spacing="-3.2">Navigation</text>
+    <rect x="114" y="401" width="58" height="4" rx="2" fill="#9B87F5"/>
+    <text x="112" y="453" fill="#A7ABB8" font-size="23" font-weight="400">Мощная навигация по коду.</text>
+    <text x="112" y="488" fill="#A7ABB8" font-size="23" font-weight="400">Прямо внутри Orca.</text>
+  </g>
+
+  <g transform="translate(112 558)" font-family="Open Sans, sans-serif" font-size="16" font-weight="600">
+    <rect width="116" height="42" rx="21" fill="#9B87F5" fill-opacity="0.12" stroke="#9B87F5" stroke-opacity="0.3"/>
+    <circle cx="23" cy="21" r="5" fill="#B59CFF"/>
+    <text x="38" y="27" fill="#C9BCFF">Kotlin</text>
+    <g transform="translate(128)">
+      <rect width="100" height="42" rx="21" fill="#F89820" fill-opacity="0.09" stroke="#F89820" stroke-opacity="0.25"/>
+      <circle cx="23" cy="21" r="5" fill="#F89820"/>
+      <text x="38" y="27" fill="#F7B75E">Java</text>
+    </g>
+    <g transform="translate(240)">
+      <rect width="174" height="42" rx="21" fill="#FFFFFF" fill-opacity="0.035" stroke="#FFFFFF" stroke-opacity="0.09"/>
+      <path d="M18 15L24 21L18 27M28 27H35" stroke="#7DD3FC" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="47" y="27" fill="#B7BBC7">IntelliJ LSP</text>
+    </g>
+  </g>
+
+  <g transform="translate(112 682)" font-family="Fira Code, monospace" font-size="16">
+    <text fill="#727888">⌘ / Ctrl + Click</text>
+    <path d="M200 0H224M218 -6L224 0L218 6" stroke="#545A6B" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="244" fill="#A4A9B7">Definition</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="800" y="154" width="680" height="602" rx="22" fill="#14161E" stroke="#FFFFFF" stroke-opacity="0.11"/>
+    <path d="M800 204V176C800 163.85 809.85 154 822 154H1458C1470.15 154 1480 163.85 1480 176V204H800Z" fill="#1C1E27"/>
+    <circle cx="830" cy="179" r="5" fill="#FF6B64"/>
+    <circle cx="850" cy="179" r="5" fill="#F7BF4F"/>
+    <circle cx="870" cy="179" r="5" fill="#62C454"/>
+    <text x="1140" y="185" text-anchor="middle" fill="#777D8D" font-family="Open Sans, sans-serif" font-size="13">mixed — Orca IntelliJ Navigation</text>
+
+    <rect x="800" y="204" width="680" height="46" fill="#191B24"/>
+    <rect x="822" y="204" width="188" height="46" rx="7" fill="#242630"/>
+    <path d="M839 217H850L854 221H862V236H839V217Z" fill="#9B87F5"/>
+    <text x="872" y="232" fill="#D5D7DF" font-family="Open Sans, sans-serif" font-size="14">Caller.kt</text>
+    <circle cx="981" cy="227" r="3" fill="#737989"/>
+    <text x="1032" y="232" fill="#696F7F" font-family="Open Sans, sans-serif" font-size="14">Repository.java</text>
+    <rect x="800" y="250" width="54" height="506" fill="#11131A"/>
+    <path d="M854 250V756" stroke="#FFFFFF" stroke-opacity="0.045"/>
+
+    <g font-family="Fira Code, monospace" font-size="16" xml:space="preserve">
+      <g fill="#505667" text-anchor="end">
+        <text x="835" y="293">1</text><text x="835" y="325">2</text><text x="835" y="357">3</text>
+        <text x="835" y="389">4</text><text x="835" y="421">5</text><text x="835" y="453">6</text>
+        <text x="835" y="485">7</text><text x="835" y="517">8</text><text x="835" y="549">9</text>
+        <text x="835" y="581">10</text><text x="835" y="613">11</text><text x="835" y="645">12</text>
+        <text x="835" y="677">13</text><text x="835" y="709">14</text>
+      </g>
+      <text x="880" y="293"><tspan fill="#CF8EF4">package</tspan><tspan fill="#B9BECB"> fixture</tspan></text>
+      <text x="880" y="357"><tspan fill="#CF8EF4">class</tspan><tspan fill="#A9E5A0"> Caller</tspan><tspan fill="#B9BECB">(</tspan><tspan fill="#CF8EF4">private val</tspan><tspan fill="#C6CCD9"> repository: </tspan><tspan fill="#A9E5A0">Repository</tspan><tspan fill="#B9BECB">) {</tspan></text>
+      <text x="880" y="389"><tspan fill="#CF8EF4">    fun</tspan><tspan fill="#6CB6FF"> loadGreeting</tspan><tspan fill="#B9BECB">(id: </tspan><tspan fill="#A9E5A0">String</tspan><tspan fill="#B9BECB">): </tspan><tspan fill="#A9E5A0">String</tspan><tspan fill="#B9BECB"> {</tspan></text>
+      <text x="880" y="421"><tspan fill="#CF8EF4">        val</tspan><tspan fill="#C6CCD9"> user = repository.</tspan><tspan fill="#6CB6FF">findById</tspan><tspan fill="#B9BECB">(id)</tspan></text>
+      <text x="880" y="453"><tspan fill="#CF8EF4">        return</tspan><tspan fill="#C6CCD9"> user.</tspan><tspan fill="#6CB6FF">displayName</tspan><tspan fill="#B9BECB">()</tspan></text>
+      <text x="880" y="485" fill="#B9BECB">    }</text>
+      <text x="880" y="517" fill="#B9BECB">}</text>
+    </g>
+
+    <rect x="1070" y="401" width="148" height="37" rx="5" fill="#9B87F5" fill-opacity="0.12" stroke="#A890FF" stroke-opacity="0.55"/>
+    <path d="M1092 459C1092 524 1265 518 1265 432V350" stroke="#9B87F5" stroke-opacity="0.3" stroke-width="7" filter="url(#softGlow)"/>
+    <path d="M1092 459C1092 524 1265 518 1265 432V350" stroke="url(#line)" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 7"/>
+    <path d="M1259 358L1265 349L1271 358" stroke="#6EE7F9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <g>
+      <rect x="1050" y="555" width="384" height="153" rx="13" fill="#20232D" stroke="#FFFFFF" stroke-opacity="0.12"/>
+      <rect x="1050" y="555" width="384" height="40" rx="13" fill="#282B36"/>
+      <path d="M1050 582V595H1434V582" fill="#282B36"/>
+      <path d="M1070 569L1075 574L1070 579M1080 579H1087" stroke="#B59CFF" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="1100" y="580" fill="#D9DCE5" font-family="Open Sans, sans-serif" font-size="13" font-weight="600">Definition</text>
+      <text x="1398" y="580" text-anchor="end" fill="#777E90" font-family="Fira Code, monospace" font-size="12">1 result</text>
+      <rect x="1065" y="608" width="354" height="82" rx="8" fill="#9B87F5" fill-opacity="0.09"/>
+      <path d="M1082 624H1093L1097 628H1105V643H1082V624Z" fill="#F5A524"/>
+      <text x="1117" y="640" fill="#E1E3EA" font-family="Fira Code, monospace" font-size="14">Repository.java</text>
+      <text x="1117" y="668" fill="#858C9D" font-family="Fira Code, monospace" font-size="12">fun findById(id: String): User</text>
+      <path d="M1394 629L1400 635L1394 641" stroke="#A8AFBF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <path d="M854 728H1480" stroke="#FFFFFF" stroke-opacity="0.06"/>
+    <circle cx="879" cy="741" r="3" fill="#62C454"/>
+    <text x="891" y="746" fill="#737A8B" font-family="Open Sans, sans-serif" font-size="11">IntelliJ LSP connected</text>
+    <text x="1438" y="746" text-anchor="end" fill="#626979" font-family="Open Sans, sans-serif" font-size="11">UTF-8   Kotlin</text>
+  </g>
+
+  <g opacity="0.8">
+    <path d="M737 242H764M750.5 228.5V255.5" stroke="#7C68D9" stroke-opacity="0.5" stroke-linecap="round"/>
+    <circle cx="1493" cy="650" r="3" fill="#6EE7F9"/>
+    <circle cx="747" cy="675" r="2" fill="#9B87F5"/>
+  </g>
+
+  <text x="1480" y="836" text-anchor="end" fill="#505666" font-family="Open Sans, sans-serif" font-size="13" letter-spacing="1.5">DEFINITIONS  ·  IMPLEMENTATIONS  ·  REFERENCES</text>
+</svg>
