@@ -4,6 +4,10 @@
   "name": "Orca IntelliJ Navigation",
   "version": "0.1.0",
   "description": "IDEA-style definition, implementation and reference navigation for Kotlin and Java through IntelliJ LSP.",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Orca IntelliJ Navigation editor with Kotlin code and a definition result"
+  },
   "engines": {
     "orca": ">=1.4.248"
   },
